@@ -41,6 +41,7 @@
 | [ssh-tunnel-protocol.md](ssh-tunnel-protocol.md) | **SSH 执行器「中转站」协议**：core ⇄ ssh_executor 插件 ⇄ tree_agent 三层的消息面、错误码、分块帧、版本协商、后台任务落盘台账与 PTY 契约（中转站 =「处理拓展点位」：首选 `ssh.execute` 点位投递、`tunnel.*` 作兼容层） |
 | [scroll-jitter-fix-plan.md](scroll-jitter-fix-plan.md) | **中栏对话页滚动问题根治计划（SCROLL-FIX，S1~S7 分期）**：把位置收成「视口锚点事务」+「目标制滚动推进器」两根梁，删掉补白帧后猜 / sticky 跳底布尔 / `maxScrollExtent` 当判据三套机制；冻结 P-1~P-7 不变量与 7 条补丁红线、TC-SC-01~17 验收用例、改前改后量化门槛（单帧位移 ≤8px、连续位移帧 ≥60%、锚点位移 ≤0.5px）、各期范围/规模/风险/回滚；**D1~D5 已拍板**（S4 缓动推进 + 临界阻尼、S6 按像素补页、每期一个验收包、S5 删 3 个跨帧布尔、2-11 并入 S5）；**S1 已落地**：`test/scroll_probe.dart`（逐帧探针 + 已知红门禁）+ `test/scroll_invariants_test.dart`（TC-SC-00~17，基线红 12 / 绿 5） |
 | [message-render-plan.md](message-render-plan.md) | **消息渲染重写计划（中栏纯文本 + 自研 Markdown + 自研 LaTeX）**：取消工具/内容卡片与复制按钮、用户消息留轻底与代码块留浅底、工具行「标识 名称 内容 >」、折叠组「运行命令×12 · 编辑×8 · 读取×3 · 思考×13 >」与展开树形 `│`/`V`、系统提示（notice）与半途消息（无气泡时间线段）、自研引擎结构（block/inline AST + 记忆化 + 定居分块）、首批 9 项 Markdown 语法、LaTeX 首批符号、跨行框选口径（视觉优先，公式可 WidgetSpan）、M1~M4 分期与红线、与 SCROLL-FIX 的耦合；**R-D1~R-D8 已拍板** |
+| [real-data-verification.md](real-data-verification.md) | **真实会话数据验收（2026-11-27）**：把当前会话最近 400 行显示行做成只读快照 fixture，跑六项实测——切入首帧 ≈510ms（窗口化只排 4 行）、静置 12 帧行高 0 变化 / pixels 0 漂移、连滚 400 格稳定推进且单帧 ≤8px（台阶 0、卡顿 0、不丢内容）、折叠展开控制条漂移 0.00px（pixels 补偿 250px）、阻尼 0.3/0.8/1.5 的 10 格位移 62/120/120px（**0.8 以上被"单帧 8px"天花板吸收，需拍板 a 保无台阶 / b 保阻尼可感**）；并记录本轮抓到的 3 个真 bug（滚轮基准被重置、ticker 首拍哨兵用 `Duration.zero`、单帧缺封顶） |
 | [known-issues.md](known-issues.md) | 已知问题台账（现象 / 根因 / 修复 / 验证 / 遗留），按发现顺序编号 |
 | [../CHANGELOG.md](../CHANGELOG.md) | 版本变更记录（自首个开源版本 1.0.0 起） |
 
