@@ -130,6 +130,7 @@ lib/ui/text/markdown/
 | 期 | 内容 | 验收 | 出包 |
 | --- | --- | --- | --- |
 | **M1** | 自研引擎（§4）+ 中栏纯文本化（agent 消息无卡片底、用户消息轻底）+ 工具/思考行纯文本口径 + 折叠行新文案 | `flutter analyze` 0 + 全量绿 + 新增 `test/markdown_parse_test.dart`（块/行内各 1 条 TC）+ `test/message_render_test.dart`（无 `Card`/`Container` 底色断言、折叠行文案、竖线缩进） | ✅ |
+| **M1.1** | M1 真机验收修订：纯文本行统一（撤卡片壳）、「复制」按钮全撤、「系统提示」去卡片壳、**内部计算标尺 `MdMetrics`** | 新增 `test/markdown_metrics_test.dart`：结构指纹与宽度无关/同文本恒等；预排高度 vs 实测误差 ≤ 0.5px（段落/标题/代码/有序/无序/引用/分隔线） | ✅ |
 | **M2** | 交互：折叠组展开树形（`V` / `│` 缩进）、系统提示折叠块、提问块嵌套（题 → 选项）、半途消息无气泡 | `test/message_render_interaction_test.dart`（展开零位移、层级缩进、点击右栏详情不变） | ✅ |
 | **M3** | 自研 LaTeX：`$…$` 行内、`$$…$$` 块级；上下标 / 希腊字母 / 分式 / 根号 / 求和积分 | `test/latex_parse_test.dart` + `test/latex_layout_test.dart`（AST 结构、行内不换行、块级居中、代码块内不渲染） | ✅ |
 | **M4** | 表格渲染 + `[](path)` 可点链接 + 代码块语言标签着色；文件预览切到新引擎并删 `flutter_markdown_plus` | 表格 TC（对齐/表头底色/横向滚动）、链接 TC（工作区路径 → 右栏）、`pubspec` 删依赖后全量绿 | ✅ |
@@ -195,3 +196,33 @@ lib/ui/text/markdown/
   （`production_normalize_page_test` 的 `HttpException: Connection closed`，重跑即绿，
   与本期无关——work-log 11-25 已记过同一症状）；**滚动门禁 `scroll_invariants_test` 仍是基线
   红 12 / 绿 5**（行高变化未新增红，仍红的是 S2~S6 的靶子）。
+
+## 9. M1.1 验收修订（2026-11-27）
+
+真机验收 M1 时用户指出两处"还是卡片时代的样子"：**工具调用仍是卡片式**、**消息底部仍有「复制」按钮**；
+同时点明自研渲染的真正目的——**给滚动层一把内部计算标尺**（`docs/scroll-jitter-fix-plan.md`
+反复出现的"帧后猜位置"，根子就是上层只有"渲染完再量"这一条路）。据此修订：
+
+1. **纯文本行统一成 `TimelineRow`**（新增 `lib/ui/widgets/timeline_row.dart`）：工具行 / 思考行 /
+   折叠控制条共用。常态无底色、无描边、无圆角、**无横向内边距**；悬停与选中只是整行一层薄涂
+   （目标形态原话："悬停整行高亮"）；行高恒定（只有颜色 120ms 过渡，hover 进出不改高度）。
+   `Material + InkWell` 的卡片壳从这两行里整体撤除。
+2. **「复制」按钮全撤**：消息底部那条恒定 26px 的动作行删除，复制交给选区
+   （`SelectionArea` + Ctrl+C / 右键系统菜单）；代码块（M1 已撤）与系统提示块的复制键一并撤除。
+   `test/message_copy_action_test.dart` 随功能一起删除，改为在 `message_render_test` /
+   `message_selection_test` 里正面钉住"hover 也不出现复制键 + 框选仍可复制"。
+3. **系统提示块去卡片壳**：`HookNoticeCard` 的 surface 底 + 描边 + 圆角撤掉，只留状态头 + 可展开正文
+   （完整的「系统提示 V」形态仍属 M2）。
+4. **内部计算标尺 `MdMetrics`**（新增 `lib/ui/text/markdown/metrics.dart`）：
+   - `structureKey`：块数 + 每块类型/硬行数/字符数，**与宽度、主题无关** ⇒ 同一段文本恒等，
+     可以直接当行高缓存的键（文本一变就换键，不会拿旧高度套新内容）；
+   - `measureHeight(width, styles)`：用 `TextPainter` **预排**（只算不画）算出该宽度下的正文高度，
+     结果按 `(指纹, 宽度, 样式键)` 缓存；
+   - **与渲染同源**：块间距 / 标题间距 / 引用内边距 / 代码块内边距 / 列表缩进全部取自 `MdStyles`
+     的同一份常量（为此把 4 个间距常量从渲染层搬进 `MdStyles`），标尺不会跟实测漂；
+   - 实测一致性（`test/markdown_metrics_test.dart`）：段落 / 标题 / 代码块 / 无序 / 有序 / 引用 /
+     分隔线 / 多段落，**预排 vs 实测误差 ≤ 0.5px**（代码块 0.5px，其余 0）；
+   - **消费点（下一期）**：S3 把 `_bottomFill` 改成布局期一次算定（拿 `measureHeight` 算内容高）；
+     S7 用 `structureKey` 做行高缓存 + 增量渲染。本期只提供能力、不改滚动机制（同期只动一类机制）。
+5. **顺带修掉一个真 bug**：有序列表的标记列只有 26px，`1.` 这类标记会折成两行 ⇒ 整行被撑高一倍
+   （实测 44px 而不是 22px），标尺也跟着算错。改 `maxLines: 1, softWrap: false`。
