@@ -152,3 +152,46 @@ lib/ui/text/markdown/
 | 表格/代码块的横向滚动与中栏纵向列表打架 | 横向滚动手势用 `SingleChildScrollView(scrollDirection: horizontal)`，不吃纵向；真机验收重点看 |
 | `WidgetSpan` 破坏跨行框选（行内公式） | 已拍板视觉优先（R-D7）；选择行为退化写进本期"已知限制" |
 | 移除卡片底后层级感丢失 | 用竖线 `│` + 间距 + 弱化色重建层级，M1 出包时必须真机看图 |
+
+## 8. M1 实施笔记（2026-11-26 落地）
+
+### 8.1 落地的文件
+
+| 位置 | 内容 |
+| --- | --- |
+| 新增 `lib/ui/text/markdown/ast.dart` | 不可变语法树：`MdText` / `MdCodeSpan` / `MdStrong` / `MdEm` / `MdDel` / `MdLink` / `MdLatex` + `MdParagraph` / `MdHeading` / `MdCodeBlock` / `MdQuote` / `MdList` / `MdDivider`（`sealed`，渲染层靠穷举 switch 拿编译期保证） |
+| 新增 `block_parser.dart` | 行扫描 → 块序列；`parseMarkdownMemo` 是渲染层唯入口，**按原文记忆 48 条**（`Map` 保插入序做 FIFO，长会话不会无限吃内存）；另有 `clearMarkdownMemo` / `markdownMemoSize` 供测试 |
+| 新增 `inline_parser.dart` | `` `code` `` / `**strong**` / `*em*` / `~~del~~` / `[text](href)` / `![alt](src)` / `\*` 转义；**`_` 不做词内强调**（`file_name_x` 原样）、开闭标记不贴空白；`$…$` 刻意不解析（见 8.3） |
+| 新增 `styles.dart` | 每份 `ThemeData` 一套 `MdStyles`（`Expando` 缓存，键含字号/行距/字重/颜色/紧凑）；引用块用 `onQuote` 换弱化色 |
+| 新增 `render.dart` | `MarkdownText`（`SelectionArea` 可选）+ 块 → widget；单段纯文本走 `Text(data)`（省一层 span，`find.text` / 无障碍读到的仍是原文）；代码块 `_MdCodeBlockView`（浅底 + 等宽 + 语言标签 + 按语言着色，**无复制键、无描边**，横滚 `SingleChildScrollView + Scrollbar`） |
+| `lib/ui/services/code_highlight.dart` | 新增公开 `codeLanguageForInfo()`（原 `markdown_view.dart` 的私有 `_languageForInfo` 收敛到这里，两处不再各抄一份别名表） |
+| `lib/ui/widgets/message_cards.dart` | `_MessageBubble`：agent **去卡片底 / 描边 / 投影 / 内边距**（也不再嵌 `LayoutBuilder`），用户保留轻底色 + 收角、去描边；正文切 `MarkdownText`（用户消息也过一个引擎：粘贴的列表 / 代码排得开）；**流式期间仍走逐字揭示的纯文本**（不排 markdown）；消息级复制键（底部动作行）保留 |
+| `lib/ui/widgets/collapsed_run_row.dart` | 新文案 `运行命令×12 · 编辑×8 · 读取×3 · 思考×13 >`：类别按条数降序取前 4（其余 `等×k`），**思考固定追加末尾**；行尾 `>` / `V`；不再有图标箭头 |
+| `lib/ui/widgets/message_list.dart` | 展开组员加时间线竖线（`Container` 左边框 1px + 左 11 缩进 + 左 9 外边距），控制条本身不缩进 |
+| `lib/ui/widgets/tool_call_card.dart` / `thinking_card.dart` | 行尾 `chevron_right` 图标 → `>` 文本（key：`tool-row-marker-<id>` / `thinking-row-marker-<id>`）；`ThinkingDetail` 换 `MarkdownText`（6000 字定居分块、围栏感知、主题变更重置全部保留） |
+| `lib/ui/widgets/markdown_view.dart` | **一字未动**：文件预览在 M1 仍走它（R-D3），M4 切过来之后才删 `flutter_markdown_plus` |
+| `lib/ui/widgets/message_panel.dart` | 一处**顺带修的丢内容 bug**：`_loadOlder` 的"保位自愈"（`resetAround` 重锚一页）原来只把"还在写"（`isStreaming` / `toolRunning`）的行接回窗口，**已经收尾但还没落库**的行（刚 `msg_end` / `tool_end` 的那两条）会被整窗作废抹掉。M1 的行高变化把这条路径踩了出来（`test/message_panel_inflight_resume_test` 直接红），修法 = 重锚前把"比这一页更新、这一页里没有"的行按原序接回末尾（不动任何滚动几何） |
+
+### 8.2 与计划的偏差（三处，都是"提前 / 保留"而非缩水）
+
+1. **组员竖线缩进提前到 M1**（原排 M2）：它只是纯视觉，和折叠行文案是一件事；展开 / 收起的锚点补偿一字未改。
+2. **消息级复制键保留**：R-D2 去掉的是**代码块**的复制键；消息底部的"悬停才出现的复制"是纯文本时代仍需要的动作，仍在恒定占位的动作行里（不改高度）。
+3. **`等×k` 兜底保留**：类别超过 4 类时仍合并计数——用户给的样例最多 4 类，长尾类别不挤掉行尾标记。
+
+### 8.3 明确留给后续（写进 README 的已知限制）
+
+- **`$…$` 公式不解析**（M3 一起做）：M1 若先吃掉 `$`，正文里的 `$HOME` / `$1` 会被吞掉美元符（命令与脚本里满地都是）。AST 里的 `MdLatex` 已留好位置。
+- **链接 / 裸路径 M1 只给弱色、不接点击**（M4）：这是消息正文里唯一的**能力回退**——文件预览的路径点击不受影响（它仍走 `MarkdownView`）。H 期须把"工作区路径 → 右栏文件窗"补回来。
+- 表格按段落原样显示（管道符保留），M4 才渲染。
+- 行内公式将来用 `WidgetSpan` 排版时，那一段不可被框选（R-D7 已拍板视觉优先）。
+
+### 8.4 验证
+
+- `flutter analyze`：只剩既有 warning（`test/ui_state_test.dart:97` `unused_element_parameter`，与本期无关）。
+- 新增 `test/markdown_parse_test.dart`（块 / 行内 / 记忆化 / 200KB 耗时基线：204,848 字 → 9,912 块 103ms，只记录不设门禁）。
+- 新增 `test/message_render_test.dart`（无卡片底 / 用户轻底无描边 / 折叠行文案与 `>`→`V` / 纯思考组 / 竖线缩进 / 代码块无复制键）。
+- 受影响并改写的既有用例：`message_stream_style_test`、`message_copy_action_test`、`message_collapse_test`、`thinking_window_test`、`tool_row_detail_test`、`main_page_sidebar_width_test`。
+- 全量 `flutter test`（`-j 1` 串行）：**1097 项，1096 绿 + 1 条既有 flake**
+  （`production_normalize_page_test` 的 `HttpException: Connection closed`，重跑即绿，
+  与本期无关——work-log 11-25 已记过同一症状）；**滚动门禁 `scroll_invariants_test` 仍是基线
+  红 12 / 绿 5**（行高变化未新增红，仍红的是 S2~S6 的靶子）。
