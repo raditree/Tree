@@ -252,20 +252,33 @@ lib/ui/text/markdown/
 - 一致性测试 `test/message_metrics_test.dart`：工具行 / 思考行 / 折叠条 / 系统提示（收起）/
   agent 正文，**标尺 vs 实测 ≤2px**；行间距与列表同源。
 
-### 10.3 中栏滚动修复（S3）第一刀：试做与结论
+### 10.3 中栏滚动修复（S3）：第一刀回退、第二刀成立
 
-**做了什么**：补白从"缩外框 + 帧后测量"改成"落在 `ListView.padding` + 布局期按标尺算定"
-（`_bottomFillFor`），并删掉 `_bottomFill` 状态与帧后 `setState`。
+**第一刀（同日早些时候，已回退）**：补白从"缩外框 + 帧后测量"改成"落在 `ListView.padding` +
+布局期按标尺算定"。视口恒定成立，但**展开态预测偏小**（提问块预测约 150、实际约 200），补白算大 ⇒
+反向列表把内容上顶：选项按钮落到 `y=-27`（点不到）、折叠密集会话最旧一组控制条被挤出视口。
 
-**结果**：视口恒定（`viewportDimension` 不再抖）这一半成立；但**短内容场景仍不可靠**——
-提问块 / 系统提示的展开高度一旦预测偏小（实测：单问题块预测约 150px、实际约 200px），
-补白就会算大，反向列表把内容整体上顶：选项按钮落到 `y=-27`（点不到）、折叠密集会话里
-最旧那一组控制条被挤出视口（`message_collapse_test` 实测只剩 2 组）。
+**根因（用户 2026-11-27 追问"为什么预测偏小"）**：不是文本不可预测，而是行内**非文本控件**在猜——
+`TextField` 的自然高度由 Material 的 `visualDensity` / `contentPadding` 决定（拍 30、实际 40+）、
+`FilledButton` 由 `minimumSize` / `tapTargetSize` 决定（拍 46、实际约 52），另有若干 `Text` 没给显式
+`height`（每行差 1~2px）。
 
-**处置**：**回退补白实现**（回到 M1.1 的"帧后测量"可用态），保留标尺、共享展开态与行间距同源
-（这几项都是后续的必需品）。门禁回到基线（红 11 / 绿 5）。
+**第二刀（成立）**：
+1. **把非文本尺寸钉成常量、让渲染服从标尺**：`RowStyle` 补齐 `metaHeight` / `inputRowHeight` /
+   `submitButtonHeight` / `blockGap` / `labelGap` / `tailMaxHeight` / `dotFontSize`…；输入行包
+   `SizedBox(height: inputRowHeight)` + `contentPadding` 归零，提交按钮
+   `styleFrom(minimumSize: Size(0, submitButtonHeight), tapTargetSize: shrinkWrap)`；头 / 题面 / 答案 /
+   圆点 / 标记全部显式 `height`；
+2. **标尺公式逐块对齐**：系统提示按「命令块 + 日志尾部（`--- 日志尾部 ---` 之后的行数）+ meta 行」，
+   提问块按「题行（`max(题面, 标记)`）+ 选项行 + 输入行 + 提交行」；
+3. **校准台** `test/message_metrics_test.dart` 扩到 6 类行、含展开/收起与已作答态，**全部 ≤1px**；
+4. 补白重新改成布局期算定（`_bottomFillFor`，已测行优先）；顺带修两处**重复计数**：
+   实测高度里已含行间留白（预算时减掉）、用户消息的"身份条"属于该行的 `Column`（只对未实测行补）。
 
-**下一刀（待拍板）**：按 `docs/scroll-jitter-fix-plan.md` §3-S3 笔记第 4 条做**模式切换**——
-内容不足一屏时渲染"顶对齐 Column + 不可滚"，跨过一屏切回反向 ListView；判据用**已测高**
-（首帧允许一次收敛），彻底不依赖补白数学与预测精度。
+**验收**：`scroll_invariants` 的 **TC-SC-02（贴底≈一屏插卡：视口恒定、锚点单调）转绿**，按门禁口径
+从 `kScrollKnownRed` 删除（基线红 11 → 10）；`message_collapse_test` 的「内容不足一屏」用例改成锁
+"内容贴顶 + 外框满高 + 不可滚"（旧断言锁的是"外框变矮"这一旧机制）。
+
+**剩余**：S4（目标制滚动推进器）、S5（跟随 token 化）、S6（窗口填充按像素）仍未动；`Column ↔ ListView`
+模式切换不再是必需项（补白已在布局期算定且锚点单调），可作为 S4 之后的可选优化。
 
