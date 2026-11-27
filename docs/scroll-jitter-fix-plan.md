@@ -203,6 +203,17 @@
   共用"有活才排帧"的判据。
 - **规模**：新增 `scroll_driver.dart` 约 150 行，`message_list.dart` 约 −80/+60。
   **2~3 天。**
+- **实施笔记（2026-11-27，第一刀已落地，插件 `fc3cd5a`）**：
+  1. 新增 `lib/ui/scroll_driver.dart`：目标像素 + Ticker 逐帧 `easeOutCubic` 逼近、收敛即停表；
+     `jumpTo` 留给"必须一次到位"的（滑块 / 重锚），`addTarget` 给滚轮（多事件合并）。
+  2. 接线：`pointerScroll` 不再直接改 `pixels`（阻尼系数仍在入口乘，然后交 `addTarget`）；
+     `_jumpTo` 统一走 `driver.jumpTo`；**跳底改成 240ms 缓出**；**定位不再用
+     `Scrollable.ensureVisible(300ms)`，改成一次收敛**。
+  3. 验收：**TC-SC-15 转绿**（定位一次收敛），从 `kScrollKnownRed` 删除（基线红 10 → 9）；
+     TC-SC-02（上一刀）已绿；折叠 / 面板 / 抖动 / 视口稳定套件全绿。
+  4. **仍红**：TC-SC-09（贴底插入单帧 ≤8px，要等 S5 跟随 token 化把"跳底/合并"从滚动里拿掉）、
+     TC-SC-10（滚轮连发时目标会累加 ⇒ 单帧位移要按探针口径封顶，下一刀调 `maxStep` 与时长）、
+     TC-SC-11（滑块绘制与反解同源，S6）。
 
 ### S5 跟随语义 token 化（删 2）
 
