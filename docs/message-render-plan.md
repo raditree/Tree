@@ -282,3 +282,39 @@ lib/ui/text/markdown/
 **剩余**：S4（目标制滚动推进器）、S5（跟随 token 化）、S6（窗口填充按像素）仍未动；`Column ↔ ListView`
 模式切换不再是必需项（补白已在布局期算定且锚点单调），可作为 S4 之后的可选优化。
 
+## 11. M3 LaTeX + M4 表格/链接（2026-11-27 落地）
+
+### 11.1 LaTeX（M3）
+
+新增 `lib/ui/text/latex/`（三个文件，全部纯 Widget 排版，**不引第三方公式库**）：
+
+| 文件 | 内容 |
+| --- | --- |
+| `latex_ast.dart` | 不可变 AST：文本 / 上标 / 下标 / 上下标 / 分式 / 根号 / 求和 / 积分 / 分组 / 未知命令（原样保留） |
+| `latex_parser.dart` | `LatexNode? parseLatex(String source)`：单遍解析，**解析不了返回 null**（调用方按原文显示），括号不配对不抛 |
+| `latex_view.dart` | `LatexView({source, style, display})`：上下标用 `Transform/Padding` 小字、分式用上下两块 + 1px 横线、根号用 `√` + 上划线、求和/积分用 `∑`/`∫` + 上下极限小字；所有内部 `Text` 显式 `height`（行内不撑行高） |
+
+接线（`render.dart`）：行内 `$…$` → `WidgetSpan(LatexView)`；块级 `$$…$$` → 独占一行居中；
+**代码块内不解析**。行内解析器对 `$` 有防误判（`$HOME` / `$1` 保持字面量）。
+
+### 11.2 表格 + 可点链接（M4）
+
+- `ast.dart` 新增 `MdTable` / `MdTableCell`（含对齐、表头标记）；
+- `block_parser.dart` 识别 GitHub 表格（`| a | b |` + `|---|:---:|` 分隔行 + 数据行），列数取表头；
+- `render.dart` 用 `Table` 铺（不自拼 `Row/Column`：对齐、跨行、横向滚动下的列宽都由 `Table` 承担，
+  自拼要重写一套），表头浅底 + `outlineVariant` 1px 边框，整表 `SingleChildScrollView(horizontal)` + `Scrollbar`；
+  单元格内容走行内解析（`**粗**`、`` `code` `` 在单元格里生效）；
+- `[](path)` 可点：`TapGestureRecognizer`（span 级）→ `FileOpenRequest`（工作区路径 → 右栏文件窗），
+  http(s) 链接不抢行为；**不新增 `SelectableText`**、不用 `WidgetSpan` 包按钮（保住跨行框选）；
+- `MdMetrics` 覆盖表格块（结构指纹 + 高度预排），中栏补白预算不会因为表格算错。
+
+### 11.3 验证
+
+- 新增 `test/latex_parse_test.dart`（AST 结构 / 未知命令降级 / 括号不配对）、
+  `test/latex_layout_test.dart`（行内不撑高、上下标更小、块级居中、`x^{n+1}` 比 `x^{n}` 宽）、
+  `test/latex_inline_test.dart`（`$…$` 产出 inline、`$$…$$` 产出块级、代码块内不解析、`$HOME` 不误判）、
+  `test/markdown_table_test.dart`（解析 / 对齐 / 表头底色 / 横向滚动 / 单元格行内样式 / 标尺 vs 实测 ≤2px）、
+  `test/markdown_link_test.dart`（点击 → `FileOpenRequest`、http 不触发）；
+- M3/M4 相关 101 项全绿；`flutter analyze` 只剩既有 warning；全量门禁见 §12。
+
+
