@@ -3205,8 +3205,37 @@ tree.agent 就绪。
 
 ## #57 流式揭时时钟在**帧外**读 `currentFrameTimeStamp`：debug 断言炸、release 用陈旧基准
 
-**状态**：未处理（2026-11-26 发现；建议随 SCROLL-FIX S7「流式渲染成本」一起修，或独立小修）。
-**影响**：插件仓全量 `flutter test` 偶发红（门禁噪声）；release 下首拍基准偏旧，第一帧可能多吐一截字。
+**状态**：**已修复**（2026-11-28；真机日志抓到 release 必抛的堆栈，见下）。
+**影响**（修复前，比原先估计的严重得多）：**release 构建里每一条流式增量都抛一次
+`Null check operator used on a null value`**，把 `msg_chunk` 的整条处理链打断
+（去重水位记不上、揭示时钟起不来 ⇒ 正文停在中途、消息迟迟封不了口）。
+
+### 真机证据（2026-11-28 22:38:52，`%APPDATA%\Tree\logs\plugins\tree.ui.default.log`）
+
+```
+Null check operator used on a null value
+#0 SchedulerBinding.currentFrameTimeStamp (scheduler/binding.dart:1134)
+#1 _MessageBubbleState._syncReveal (ui/widgets/message_cards.dart:250)
+#2 _MessageBubbleState._onContentChanged (message_cards.dart:186)
+#3 ChangeNotifier.notifyListeners
+#4 ValueNotifier.value=
+#5 ChatMessage.appendContent (ui/models/message.dart:52)
+#6 MessageFeed.appendChunk (ui/services/message_feed.dart:500)
+#7 _MessagePanelState._handleIncomingMessage (ui/widgets/message_panel.dart:1620)
+```
+
+R7（流式局部重建）之后增量帧是**从 WS 回调里**写进正文的（不在帧内），
+而 `SchedulerBinding.currentFrameTimeStamp` 的实现是 `_currentFrameTimeStamp!`
+⇒ 那一刻为 null 就直接抛；日志里同一秒内连着好几条
+`Another exception was thrown: Instance of 'DiagnosticsProperty<void>'`。
+
+### 修复
+
+`_syncReveal` 不再读那个 getter：基准交给 ticker 自己的 `elapsed`（`_onTick` 里
+`last == Duration.zero` 时把 `elapsed` 本身当 dt，等价于旧口径但不依赖"此刻在出帧"）。
+门禁两条：`streaming_reveal_test` 新增「帧外增量不抛且揭示照常追上」+ 一条**源码门禁**
+（`message_cards.dart` 里不许再出现 `currentFrameTimeStamp`——该崩溃只在 release 出现，
+单测复现不了，所以用源码挡住回退）。
 
 ### 现象 / 证据
 
