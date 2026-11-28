@@ -32,7 +32,7 @@ Flutter UI 进程（lib/）                     核心进程（packages/tree_cor
 | 模块 | 职责 |
 | --- | --- |
 | `CoreServer` | HTTP 路由 + WS 帧分发 + 鉴权（token）+ 路由覆盖度不变量（未实现的路由显式登记为 501） |
-| `ConversationService` | `user_message`/`stop` → 落库 + 流式下行；**按 agent×会话**串行链、插话打断、`stop` 级联、`agent_status` 广播 |
+| `ConversationService` | `user_message`/`stop` → 落库 + 流式下行；**按 agent×会话**串行链、消息机（`direct` 插入点 / `queue` 排队）、`stop` 级联、`agent_status` 广播。**2026-11 起实际实现在 `plugins/tree.agent`**（核心已无 `agent/` `llm/` `tool/` 目录，下表同） |
 | `LlmAgentEngine` + `LlmSession` | OpenAI 兼容 SSE 客户端 + **无轮次上限** 的工具循环；用量累计、上下文压缩、取消粒度。输出契约就是 `Stream<AgentEvent>`，**落库与上行帧全在消费侧**（`ConversationService`）⇒ 整轮可被插件经 `system.relay.loop.run` 接管：循环形状交出去，写侧（落库 / 卡片 / 取消 / 用量账本）仍在核心 |
 | `WorkspaceToolRunner` | 工具表组装（内置 + MCP + 插件）+ 工具执行 + 工作空间 IO 缓存与**私有目录分栏** |
 | `WorkspaceIO`（`tree_local_exec`） | 本机（`dart:io`）与 SSH 同一接口：读 / 写 / 编辑 / grep / 列目录 / exec / git。**SSH 后端有两条并列实现**：内置 `DartSshTransport`（dartssh2）与 `TunnelSshTransport`（经 `ssh_executor` 插件连目标机 `tree_agent`），由 `sshIoFactory` 选路 |
@@ -84,8 +84,14 @@ Flutter UI 进程（lib/）                     核心进程（packages/tree_cor
 - 运行键是 `agentId|sessionId`（`ConversationService._runKey`）：
   **同一会话内串行**（同一会话的流式片段交错会污染前端 `msg_chunk` 追加），
   **不同会话并行**（前端按 `session_id` 过滤下行帧）。
-- **插话**：同一会话在途时又来新消息 ⇒ 取消在途那一轮（工具循环在下一跳收口，不再发言），
-  新消息那轮接着跑；**跨会话不打断、不排队**——各会话历史互相独立，打断只会白白毁掉答复。
+- **插话（2026-11-28 定稿）**：同一会话在途时又来新消息 ⇒ **不打断、不结束本轮**。消息按
+  `inject_mode` 分两路：
+  - `direct`（用户消息缺省）：进**插入点**，在"一次 LLM API 调用及它产生的工具调用全部跑完"
+    的空窗期（下一跳请求前）作为 `user` 消息追加——不打断在途调用，也不等整轮结束；
+  - `queue`：等本轮 loop 结束后再按到达顺序逐条起一轮。
+  用户按 stop 会看到"已停止本轮生成。"（工具批原子：在途工具跑完才收尾）。
+  两级停止：点一次若还有工具在跑 ⇒ `status=stopping`（界面红键 + 转圈）；再点一次
+  ⇒ 关掉该 `(agent, 会话)` 的在途工具（收敛 + 本机真杀进程树，不牵涉临时员工）。
 - **`stop`** 是 **agent 级**：该 agent 的全部在途会话 + 排队任务一起停（epoch 作废排队任务）。
   用户按 stop 会看到"已停止本轮生成。"；被新消息插话则**不提示**（那条消息本身就是上下文）。
 - `agent_status`：`working` 随轮次开始广播；`idle` 只在该 agent **一个在途轮次都不剩**时广播。
@@ -200,7 +206,7 @@ yaml 里**不属于已知键**的内容会被原样保留并写回（用户手�
 | **断连期间的 hook 口径**（2026-10-11 用户明确） | **还在退避重连** ⇒ 不发任何结束/失联通知、**也不猛戳**（核心侧按 30s 慢探，重试是插件的职责）；**退避耗尽（判死）** ⇒ 才以 `SshLinkStaleException` 收尾、投递**一次**提醒（"可能目标主机关闭、不要大量重试"）、此后不再探测 |
 | **断连期间的前台操作**（2026-10-11 用户明确） | 插件在 `connecting`/`booting`/`reconnecting` 时对请求回 `tunnel_not_ready`（**确定未执行**）⇒ 核心**等隧道回到 `ready` 再发一次**（不是重放；兜底预算 30 min）；只有判死才如实失败。修复前它报 `tunnel_down`，核心据此**立刻判死 + 立刻回退内置**——一次物理断网就让 hook 立即失败，正是用户报的那个症状 |
 | **执行器的保活与"自觉结束"**（2026-10-11 用户明确） | 插件在 `ready` 期间每 **20s** `agent.ping`（单次 10s 窗口，连丢 **3** 拍 ⇒ 拆掉重建，"进程在但不回帧"的卡死也换得掉）；spawn 时总是给 agent **`--idle-timeout-ms 90s`** ⇒ 物理断网（对端 sshd 收不到 FIN、给不出 EOF）时**执行器自己优雅退出**，新执行器从落盘台账**接管全部后台任务**。重连前还会按一次性 token 精确收掉上一世 agent（核对不上就不杀）
-| 本地 terminal | 无静态上限（进程活着就一直等）；可选**软超时**：到点不杀进程，转 hook 后台任务，完成后再唤醒 agent |
+| 本地 terminal | 无静态上限（进程活着就一直等）；可选**软超时**：到点不杀进程，转 hook 后台任务，完成后再唤醒 agent。**可被显式关闭**（右栏「正在执行的 tool」/ 两级停止的强制步）：本机按 `run_id` 杀进程树（执行站 `local.exec.cancel`），在途调用立刻收敛 |
 | SSH terminal | 与本地同口径（软超时交还 `RunningSshExec`）；`hook=true` 在**远端** `nohup` 起、**立即返回**（命令形状 `( setsid nohup … > <日志> 2>&1 < /dev/null & echo $! )`：后台化在子壳里做，子壳立刻退出 ⇒ SSH 通道立刻 EOF）、日志落**远端工作空间**、退出码靠哨兵文件 + **3s** 轮询；远端后台任务**落盘台账**（`<数据根>/hooks`），应用重启后**接续**并把完成提示**投递回原会话**；后台任务**登记进「正在执行的 tool」**（右栏可见、用户可关）；关停**不杀**远端进程 |
 | 插件宿主（stdio） | 无静态上限；连续 N 拍无心跳 ⇒ 标 `degraded`（面板橙色角标），**不杀进程** |
 | MCP 客户端 | 无静态上限；每 I 发一次 ping，连续 N 拍无心跳 ⇒ 在途请求显式抛错 |

@@ -499,3 +499,20 @@
 | 其余 21 条 | **一致** | — | 状态码 / Content-Type / body 逐字节一致 |
 
 > 与 C-01~C-12 的关系：3 条差异不属于契约缺口，而是实测行为差异（acceptance L-01）。现已全部处理完毕；`agent_api_contract` 的 36 条 G-1 可宣称等价，剩余不等价项仅是 L-31 的 `teammateLog` 占位符命名（HTTP 形状等价）。
+
+---
+
+## 2026-11-28 增补：三条**加法**口径（不改路径、不改版本）
+
+用户报的六件交互问题里，有三条落在本契约的请求/帧形状上。全部是**可选键或新取值**，
+老客户端不带 / 不认识 ⇒ 行为与改动前逐字一致（不改 `kClientContractVersion`）。
+
+| 端点 / 帧 | 增补 | 说明 |
+| --- | --- | --- |
+| `POST /api/agents/{agentId}/messages` | `content` 可为空，**前提 `attachments` 非空** | 仅附件、无正文是合法消息（现代对话产品都支持）。两者都空 ⇒ 400 `content 不能为空`（文案未变）。落库的 user 消息 `content=''` + `attachments=[…]`，模型侧由附件说明段承载 |
+| `POST /api/agents/{agentId}/cancel` | 请求体新增可选 `force: true` | 两级停止的第 ② 步：照常取消，**并**关掉该 `(agent, 会话)` 正在跑的工具（在途调用立刻收敛、本机进程树被杀；**不含临时员工**，过滤口径 `toolRunsOwnedBy`）。回包形状不变 |
+| `agent_status` / `agent.state` 帧 | `status` / `state` 新增取值 `compacting`、`stopping` | `compacting`：上下文压缩中（界面标「压缩中」，此时用户发的消息先储存）；`stopping`：已请求停止但还有工具在跑（界面红键 + 转圈，再点一次走 `force`）。`session_running` / `own_running` 等加法键照旧 |
+
+配套：`GET /api/tools/running` 的关闭面（`POST /api/tools/running/{handle}/close`）**语义变实**——
+以前它只把登记项从表里移除（命令仍在跑），现在会经执行站 `local.exec.cancel {run_id}` 真杀本机
+进程树，并让在途调用立刻收敛（SSH 只收敛，见 [known-issues.md](../known-issues.md) #59）。

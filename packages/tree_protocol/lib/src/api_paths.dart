@@ -424,9 +424,14 @@ abstract final class ApiPaths {
   /// 未知 agent ⇒ 404。
   static const String agentMessages = '/api/agents/{agentId}/messages';
 
-  /// 取消当前生成（POST，body 无）。
+  /// 取消当前生成（POST）。
   ///
   /// 旧通道是 WS 上行帧 `stop`（设计文档曾叫 `cancel`）；同上改委派，核心不实现。
+  ///
+  /// 请求体（均可选）：`{session_id?, force?}`。`force: true` = 两级停止的第二步
+  /// （用户 2026-11-28）：照常取消，**并**关掉该 `(agent, 会话)` 正在跑的工具
+  /// （在途调用立刻收敛、本机进程树被杀；不含临时员工的运行）。旧客户端不带该键
+  /// ⇒ 行为与改动前逐字一致。
   ///
   /// 回包定稿（G-1 C-08）：`200 {success:true, agent_id, cascade, cascade_ids,
   /// cancelled, idle, any_running}`——即 `_stopAgentTree` 的摘要；`sub_…` 收件人

@@ -3280,3 +3280,59 @@ gap=true loading=false pixels=6468.0 max=1786.0 rows=63 texts=[]
 2. `_seekToGlobal` 的"窗口外"分支不要再 `jumpTo(maxScrollExtent)`（估算值），
    改为直接等重锚页落地再按 id 定位；
 3. 补一条 TC：跳到最旧端后窗口行数不缩水、`pixels` 恒在 `[0, maxScrollExtent]` 内。
+
+
+---
+
+## #59 强制停止在 SSH 模式下只收敛本次调用，不杀远端进程（如实限制）
+
+**状态**：设计性限制（2026-11-28 记，用户拍板「接受：SSH 只收敛 + 如实说明」）。
+
+### 现象
+
+右栏「正在执行的 tool」关闭、或两级停止的**强制步**，在本机模式下会让命令真的停下
+（执行站 `local.exec.cancel` 按 `run_id` 杀进程树）；**SSH 模式**下远端命令可能继续跑完，
+只是这一次工具调用立刻收敛、本轮照常收尾。
+
+### 为什么
+
+进程句柄不在本机：远端命令由 `tree_agent`（或目标机内核）持有，本机拿不到可取消的句柄
+（也没有"按调用取消"的远端通道）。所以这里**如实**把"未终止远端进程"写进工具结果，
+而不是假装杀成功了。
+
+### 后续
+
+真正要杀远端进程需要动 `tree_agent` 协议（新增 `exec.cancel {run_id}` 一类）：远端按
+run_id 登记进程组 → 本机转发取消 → 目标机 `kill -- -<pgid>`。那是独立切片（协议 + 三端），
+不与本期混做。
+
+### 临时替代
+
+远端长任务用 `terminal {hook: true}` 起（有 `task_id`，可 `hook_action=cancel`），或换本机
+模式复现；工具结果里已写明"远端命令可能仍在跑，用 terminal 复查进程"。
+
+---
+
+## #60 UI 调用的 `/api/settings/auto-title` 未进 `ApiPaths`，协议完备性门禁红（车道 Q 遗留）
+
+**状态**：未修（2026-11-28 记账；属会话自动命名车道，非本期范围）。
+
+### 现象
+
+`cd packages/tree_protocol && dart test` 里
+`protocol_completeness_test.dart: 前端使用的 /api 路径全部在 ApiPaths 中声明` **红**：
+
+```
+以下前端路径未在 ApiPaths 中声明：[/api/settings/auto-title → [/api/settings/auto-title]]
+```
+
+### 根因
+
+会话自动命名（车道 Q）在 UI 侧新增了 `GET/POST /api/settings/auto-title`
+（`plugins/tree.ui.default/lib/io/api_service.dart:1106/1116`），但没有在
+`packages/tree_protocol/lib/src/api_paths.dart` 里加常量（不变量 7：新增 REST 必须进完备性清单）。
+
+### 修复方向
+
+加一个 `agentAutoTitleSettings` 常量并进 `all`（及其所属集合）；同时确认该路由由哪个插件承接
+（tree.agent 的 settings 委派）。一行代码 + 一次门禁复跑。

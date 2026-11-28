@@ -20,7 +20,7 @@
 2. **失败只有中文原因，没有机器码**。今天唯一的"错误码" `ssh_lease_unknown`
    是把码**拼在 message 前缀里**，消费方用 `'$error'.contains(...)` 判定
    （§3）。三个包各抄一份字面量，没有任何门禁保证它们说的是同一个词。
-3. **两个执行站的命令表不等价**：本机 8 条、SSH 10 条，且 `details` / `append` /
+3. **两个执行站的命令表不等价**：本机 9 条、SSH 10 条，且 `details` / `append` /
    `rename` / 分块读四个能力只在 SSH 侧有（§2）。调用方 `tree.agent` 的窄接口
    `StationWorkspace`（`plugins/tree.agent/lib/src/workspace/station_command.dart:12-28`）
    只按**本机那一套**的能力形状定义，所以 SSH 的四个增强**目前用不上**——
@@ -93,7 +93,17 @@ RPC 层错误**不走这个信封**：`command` 缺失、`arguments` 不是对�
 
 | 本机 `local` | 申报处 | SSH `ssh_workspace` | 申报处 |
 | --- | --- | --- | --- |
-| `file.read` `file.write` `file.list` `file.grep` `file.delete` `file.mkdir` `file.writeBytes` `exec.command` | `plugins/local_executor/local_executor_plugin.dart:20-29`（8 条） | `ssh.lease.register` `ssh.file.read` `ssh.file.write` `ssh.file.list` `ssh.file.grep` `ssh.file.delete` `ssh.file.mkdir` `ssh.file.writeBytes` `ssh.file.rename` `ssh.exec.command` | `plugins/ssh_executor/lib/src/exec_station.dart:14-34`（10 条） |
+| `file.read` `file.write` `file.list` `file.grep` `file.delete` `file.mkdir` `file.writeBytes` `exec.command` `exec.cancel` | `plugins/local_executor/local_executor_plugin.dart:20-29`（9 条） | `ssh.lease.register` `ssh.file.read` `ssh.file.write` `ssh.file.list` `ssh.file.grep` `ssh.file.delete` `ssh.file.mkdir` `ssh.file.writeBytes` `ssh.file.rename` `ssh.exec.command` | `plugins/ssh_executor/lib/src/exec_station.dart:14-34`（10 条） |
+
+**`local.exec.cancel`（2026-11-28 新增，本机独有）**：`{run_id}` ⇒ 按**一次工具调用**
+终止本机进程树（`taskkill /T /F` / `SIGTERM`），回 `{cancelled, pid, command, text}`。
+它与 `local.exec.command` 的可选键 `run_id` 配对：agent 的工具层把「正在执行的 tool」
+那个句柄当 `run_id` 传下去，右栏关闭 / 两级停止的强制步因此能**真的停进程**，而不只是
+让调用方停止等待。句柄失效（已结束 / 插件重启过）⇒ `cancelled:false` + 可读原因。
+
+**为什么 SSH 侧没有对应命令**：远端进程句柄不在本机（要么在 `tree_agent`，要么在
+目标机内核里），本机没有可取消的句柄。因此 SSH 模式下强制停止只保证**本次调用收敛**，
+并在工具结果里如实写明"远端命令可能仍在跑"（见 [known-issues.md](known-issues.md) #59）。
 
 **命令名必须带族前缀**的理由是硬的，写在 ssh 侧的申报注释里
 （`exec_station.dart:16-22`）：核心 `station/command` **只按命令名全局查执行站**

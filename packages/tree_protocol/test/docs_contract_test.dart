@@ -154,7 +154,13 @@ void main() {
           continue;
         }
         if (inFence) continue;
-        for (final RegExpMatch match in mdLink.allMatches(line)) {
+        // **行内代码同理**（2026-11-28 修）：`[](file_path)`、`![alt](src)` 这类
+        // 是"讲 Markdown 语法"的示例，不是真链接。以前只跳围栏块，于是文档里
+        // 规范示例会把门禁卡红（`docs/message-render-plan.md` 就踩了这条）。
+        // 反引号成对剥离：支持单反引号与多反引号（`` `code` ``）两种写法。
+        final String scan =
+            line.replaceAll(RegExp(r'(`+)[\s\S]*?\1'), ' ');
+        for (final RegExpMatch match in mdLink.allMatches(scan)) {
           String target = match.group(1)!;
           if (target.startsWith('<') ||
               target.startsWith('#') ||
