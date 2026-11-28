@@ -3246,6 +3246,41 @@ The following assertion was thrown while dispatching notifications for ValueNoti
 
 ---
 
+## #59 `production_normalize_page_test`「rewrite 未确认时 apply 禁用」在 `e5968a9` 之后**必红**（tearDown 时假核心被关，请求还在路上）
+
+**状态**：未处理（2026-11-28 21:0x 由滚动线全量跑发现并 bisect；**不是**滚动切片引入的）。
+**影响**：插件仓全量门禁常红一条（`-j 1` 也红）；产品功能本身看起来不受影响（是测试
+夹具的时序问题被暴露出来）。
+
+### 现象 / 证据
+
+```
+HttpException: Connection closed while receiving data,
+    uri = /api/production/lines/pl_1/normalize/plan?team_id=team_a
+  dart:_http                                       _HttpServer.close
+  test\production_normalize_page_test.dart 33:33   _FakeCore.close
+  test\production_normalize_page_test.dart 142:16  main.<fn>（tearDown）
+```
+
+- 在 `66a075c`（滚动线 S2/S4 收尾，**并行线 `e5968a9` 之前**）单独跑：**2/2 全绿**；
+- 在 `HEAD`（含 `e5968a9`「六项交互修复」）单独跑：**3/3 必红**。
+- 该用例不引用 `MessageList` / `MessagePanel`（`grep` 为空），滚动线的改动碰不到它。
+
+### 根因（推测）
+
+`tearDown` 里 `_FakeCore.close(force: true)` 时，页面还挂在一条
+`normalize/plan` 请求上（`e5968a9` 改了 `api_service` 的请求时序 / 重试），
+于是"关服务器"撞上"还在收响应"。测试侧要么多飞几轮 I/O 再关，要么
+`close()` 改成先 `await` 在途请求。
+
+### 修复方向
+
+1. `_FakeCore.close()` 改成 `await _http.close()`（不加 `force`）并吞掉
+   `HttpException`；或
+2. 该用例在 `tearDown` 前多 `_flyIO` 几轮/等待在途请求归零。
+
+---
+
 ## #58 跳到"估算的最旧端"时，同一帧的旧侧裁剪把窗口裁到几十行，`pixels` 落到 `maxScrollExtent` 之外
 
 **状态**：未处理（2026-11-28 在 SCROLL-FIX S6 的面板夹具里观察到；与 S6 改动无关，先记账）。
