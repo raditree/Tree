@@ -3339,7 +3339,7 @@ run_id 登记进程组 → 本机转发取消 → 目标机 `kill -- -<pgid>`。
 
 ---
 
-## #60 `production_normalize_page_test`「rewrite 未确认时 apply 禁用」在 `e5968a9` 之后**必红**（tearDown 时假核心被关，请求还在路上）
+## #61 `production_normalize_page_test`「rewrite 未确认时 apply 禁用」在 `e5968a9` 之后**必红**（tearDown 时假核心被关，请求还在路上）
 
 **状态**：未处理（2026-11-28 21:0x 由滚动线全量跑发现并 bisect；**不是**滚动切片引入的）。
 **影响**：插件仓全量门禁常红一条（`-j 1` 也红）；产品功能本身看起来不受影响（是测试
