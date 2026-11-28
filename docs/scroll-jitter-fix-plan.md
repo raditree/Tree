@@ -255,6 +255,30 @@
   缺口占位是新 UI 元素，需要一次视觉确认。
 - **规模**：`message_feed.dart` 约 −80/+150，`message_panel.dart` 约 −150/+120。
   **3~4 天。**
+- **实施笔记（2026-11-28，第二刀已落地）**：
+  1. **下标空洞**：`_nextGlobal` 从 `max(serverTotal, 窗口最新+1)` 改成"紧贴窗口最新端"
+     （+ 缓冲长度）。`total` 领先窗口时新行不再跳格 ⇒ `localOfGlobal` / 滑块 / 定位 /
+     裁剪的映射不偏（**TC-SC-14 转绿**）。注意 `following` 改成位置推导后，total 领先
+     = 窗口确实没贴住末尾 ⇒ 新消息先进缓冲、视口回底时合并（用例已按这个口径改写）。
+  2. **不是整窗重载**：连续性失败 ⇒ `feed.markGap()` + 列表最旧端画一行
+     「更早的消息没接上 · 点这里重试」+ 面板按 1s→2s→4s→8s→16s→30s 退避重试；
+     成功 `appendOlder` 自动 `clearGap()`。**删掉**了 `_olderAnchorHealed`（at= 一次性
+     保位自愈）与"再失败就 `_reloadTail()`"——那条路会把正读到历史深处的用户甩回底部
+     （因素 2-01）。缺口存在期间：哨兵不自动请求、像素预取也不请求（只走退避与手动重试）。
+  3. **补页判据换成像素**：`MessageList._considerPrefetchOlder` 在每帧后按
+     「视口更旧侧还剩多少可滚高度」（`_predictOlderRemainder`，从最旧端反向累加、
+     够 1.5 屏即停）判一次，不足 `kOlderPrefetchScreens`（1.5）屏就请求；面板侧
+     原来那条"离最旧行不足一页"的算术判据**删掉**（同一件事不留两套判据）。
+     哨兵保留作兜底。
+  4. **`exhausted` 由服务端 `has_more` 决定**：`resetTail` / `resetAround` /
+     `appendOlder` 都收 `bool? hasMore`（有就以它为准，没有才退回"空页 / 下标 0"的推断）。
+     核心 `conversation_store` 恒定回 `has_more: start > 0`，所以这条信号是可靠的。
+  5. **滑块反解同源**：`_seek` 反解时补传 `visibleCount`（**TC-SC-11 转绿**，用例改成
+     组件级——点在拇指正中就要反解回同一个 `first`）。
+  6. 验收：红基线 **8 → 3**（剩 TC-SC-06/07/09，分别归 S2/S4），全量套件全绿。
+     **遗留观测**：`jumpTo(估算的最大滚动量)` 之后同一帧的 `_trimFeed` 可能按**旧**可见
+     区间把窗口裁到几十行（`pixels` 会停在新的 `maxScrollExtent` 之外），见
+     [known-issues.md](known-issues.md) #58（与本期无关，滑块拖到窗口外时会短暂经过）。
 
 ### S7 行高稳定与渲染成本（最后做）
 

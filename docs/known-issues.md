@@ -3243,3 +3243,40 @@ The following assertion was thrown while dispatching notifications for ValueNoti
 
 验证方式：`flutter test test/message_panel_inflight_resume_test.dart` 反复跑 +
 全量并行跑不再复现该断言。
+
+---
+
+## #58 跳到"估算的最旧端"时，同一帧的旧侧裁剪把窗口裁到几十行，`pixels` 落到 `maxScrollExtent` 之外
+
+**状态**：未处理（2026-11-28 在 SCROLL-FIX S6 的面板夹具里观察到；与 S6 改动无关，先记账）。
+**影响**：滑块拖到**窗口外**时列表会 `_jumpTo(maxScrollExtent)`（`_seekToGlobal` 的
+"窗口外"分支），那一瞬间窗口可能被裁掉一大半、视口停在内容之外（空白）。随后
+`onSeekOutsideWindow` 的重锚一页会把窗口整份换掉，所以用户看到的多半只是一次闪白；
+但如果重锚请求失败，就会停在"空白 + 窗口只剩几十行"的状态。
+
+### 现象 / 证据
+
+`test/message_panel_window_work_test.dart` 的补页失败用例里（`core.total = 12000`、
+首屏 200 行、`pos.jumpTo(pos.maxScrollExtent)` 之后一次补页失败）实测打印：
+
+```
+gap=true loading=false pixels=6468.0 max=1786.0 rows=63 texts=[]
+```
+
+`pixels` 6468 远超 `maxScrollExtent` 1786（视口在内容之外 ⇒ 树里一个文本都没有），
+窗口从 200 行掉到 63 行。
+
+### 根因（推测，未逐帧取证）
+
+`jumpTo(估算的最大滚动量)` 之后，`_onWindowChanged` 报上来的可见区间可能仍是**跳转前**
+那一份（旧帧的子项还没换掉），`_trimFeed` 按 `keepGlobal = _visibleOldest - 半径` 裁旧侧
+⇒ 保留行数 = `newest - keepGlobal + 1` 被裁到几十行；内容一变矮，`pixels` 就落到新的
+`maxScrollExtent` 之外，而这一帧没有谁把它夹回去。
+
+### 修复方向
+
+1. `_trimFeed` 只认**本帧**的可见区间（给区间带上"哪一帧量的"戳，跨帧的丢弃），
+   或者裁剪前先确认 `pos.pixels <= pos.maxScrollExtent`；
+2. `_seekToGlobal` 的"窗口外"分支不要再 `jumpTo(maxScrollExtent)`（估算值），
+   改为直接等重锚页落地再按 id 定位；
+3. 补一条 TC：跳到最旧端后窗口行数不缩水、`pixels` 恒在 `[0, maxScrollExtent]` 内。
