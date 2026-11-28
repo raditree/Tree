@@ -511,7 +511,8 @@
 | --- | --- | --- |
 | `POST /api/agents/{agentId}/messages` | `content` 可为空，**前提 `attachments` 非空** | 仅附件、无正文是合法消息（现代对话产品都支持）。两者都空 ⇒ 400 `content 不能为空`（文案未变）。落库的 user 消息 `content=''` + `attachments=[…]`，模型侧由附件说明段承载 |
 | `POST /api/agents/{agentId}/cancel` | 请求体新增可选 `force: true` | 两级停止的第 ② 步：照常取消，**并**关掉该 `(agent, 会话)` 正在跑的工具（在途调用立刻收敛、本机进程树被杀；**不含临时员工**，过滤口径 `toolRunsOwnedBy`）。回包形状不变 |
-| `agent_status` / `agent.state` 帧 | `status` / `state` 新增取值 `compacting`、`stopping` | `compacting`：上下文压缩中（界面标「压缩中」，此时用户发的消息先储存）；`stopping`：已请求停止但还有工具在跑（界面红键 + 转圈，再点一次走 `force`）。`session_running` / `own_running` 等加法键照旧 |
+| `agent_status` / `agent.state` 帧 | `status` / `state` 新增取值 `compacting`、`stopping` | `compacting`：上下文压缩中（界面标「压缩中」，此时用户发的消息先储存）；`stopping`：已请求停止但还有工具在跑（界面红键 + 转圈，再点一次走 orce）。`session_running` / `own_running` 等加法键照旧 |
+| `agent_status` 帧 | 新增加法键 `insert_point: true`（**空窗期信号**） | 每次取插入点之前（= 这一次 LLM 调用及它产生的工具调用已全部跑完、下一跳请求还没发出）广播一次；**不改任何状态**（`status` 只回显该会话当前真值）。界面据此把等待槽里那条用户消息投递出去——用户 2026-11-28：「生成中发的消息先储存，等这次 API 调用及附带工具调用跑完再发」。老界面把它当普通状态帧忽略 |
 
 配套：`GET /api/tools/running` 的关闭面（`POST /api/tools/running/{handle}/close`）**语义变实**——
 以前它只把登记项从表里移除（命令仍在跑），现在会经执行站 `local.exec.cancel {run_id}` 真杀本机
