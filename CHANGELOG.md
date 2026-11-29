@@ -15,6 +15,26 @@
 > 下面的 `### Added` / `Changed` / `Fixed` / `Docs` 是**首个版本（从零重写）的总览**：
 > 断言上百条无法逐条列举，保留总览形态，不再往里加条目。
 
+## [1.0.36+1] — 2026-11-29
+
+### 断言变化（新增 / 修改的 README 不变量）
+
+- **主消息流的数据面就不含临时员工的行**（**修改** `plugins/tree.ui.default/lib/README.md`
+  不变量 18①，配套 `docs/subagent-out-of-main-feed-plan.md`）：中栏所有取页都带
+  `GET /api/conversations/{agentId}?view=main`（服务端 `messages_display` 按
+  `subagent_id == ''` 过滤，`total` / `offset` / `has_more` 与 `at` / `from` / `before`
+  都在该行集上自洽），实时帧（`message` / `msg_start` / `msg_chunk` / `msg_end` /
+  `tool_start` / `tool_end` / `ask_user_question_resolved`）按 `subagent_id` / 消息 id
+  **直达** `SubagentTranscript`（新增 `ingest` / `byId` / `has` / `touch`），
+  在途摘存覆盖过程分栏且**早于** `SubagentTranscript.clear()`；`MessageList.visible`
+  在主栏退役（`!isSubagentMessage` + 零高度槽位的老形态删除）。为什么必须在数据面：
+  `MessageFeed` 的不变量是"窗口恒为一段**连续**全局下标"，客户端丢行会留洞 ⇒ 滑块分母、
+  `from=` 重锚、`at=` 定位全偏；顺带每页少传约 1/5 的行（真实会话窗口 117 行 → 52 行）。
+  缺省 / `all` / 非法值逐字等于改造前，响应回显生效口径 `view`。
+- **被过滤掉的行对折叠组透明**（**新增** 同文件不变量 19⑪）：算折叠组跨度时跳过隐藏行
+  继续扩段、计数只数可见行，控制条锚在最旧的**可见**成员上。反例即旧实现把隐藏行当边界
+  ⇒ 117 行窗口切出 34 根 `×1` 折叠条（透明后 4 根）；折叠展开/收起的锚点补偿一字未改。
+
 ## [1.0.8+1] — 2026-11-22
 
 ### 断言变化（新增 / 修改的 README 不变量）
