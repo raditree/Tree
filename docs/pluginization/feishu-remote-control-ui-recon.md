@@ -384,6 +384,39 @@ v1 不做：文件/图片上下行、语音、多用户角色与审批流。卡�
 没配时的现场表现：卡片能发出去，点按钮报错或没反应（客户端错误码 200340 即
 「应用未配置卡片回调地址」），文本命令（`/agent 名字`、`/new 标题`）仍可用。
 
+### 14.5.1 官方 Go SDK 的坑：`type=card` 帧被丢掉（2026-11-29 实测）
+
+后台三步都配好之后按钮仍然没反应，根因不在配置，而在 SDK：
+
+- 飞书把卡片回调作为 **`type=card`** 的下行帧推送；
+- `oapi-sdk-go/v3`（实测 v3.13.0 与 v3.14.0）的 ws 客户端在
+  `ws/client_message.go` 里只放行 `type=event`：
+
+  ```go
+  if MessageType(messageType) != MessageTypeEvent || c.eventHandler == nil {
+      return
+  }
+  ```
+
+  于是 card 帧被静默丢弃，`OnP2CardActionTrigger` 永远不会被调用（飞书侧则在 3 秒后
+  判超时）。
+
+处理（插件内自洽，不依赖上游修）：
+
+| 位置 | 作用 |
+| --- | --- |
+| `sidecar/sdkpatch/client_message.go.txt` | 补丁副本（放行 card 帧 + 导出哨兵常量 + 一行 Info 日志），`.txt` 后缀避免被 `go build ./...` 当成同包源码 |
+| `tool/build_sidecar.dart` | 每次构建：`go mod vendor` → 把补丁覆盖进 `vendor/.../ws/client_message.go` → `go build -mod=vendor` |
+| `sidecar/bot.go` | 引用 `larkws.TreeCardFramePatch` 作为**编译期哨兵**：没走补丁的构建直接编译失败 |
+
+- 不能用 `go build -overlay`：Go 禁止 overlay 替换 GOMODCACHE 下的文件
+  （`Files beneath GOMODCACHE must not be replaced`），所以只能 vendor 后再动它；
+- `sidecar/vendor/` 已在 `.gitignore`（约 23 MB，每次构建重新生成），仓库只提补丁；
+- 升级 SDK 时：先看新版是否已放行 `MessageTypeCard`——修了就删补丁，没修就按新版
+  同名文件重新对一遍；
+- 排障锚点：sidecar 日志出现 `receive card frame, message_id: om_…` 即「回调真到了」，
+  紧接着 RemoteService 会打它自己的处理结果。
+
 ### 14.6 验收
 
 | ID | 场景 | 判据 |
