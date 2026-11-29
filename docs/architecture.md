@@ -131,6 +131,8 @@ Flutter UI 进程（lib/）                     核心进程（packages/tree_cor
 
 内置模板内嵌在核心包里，首次用到某工作空间时播种到 `.self/spec/`（升级会先备份成 `.bak.<n>`）；
 自定义规范同样落在那里。系统提示词注入两段：**索引**（id + 适用条件）与**已选全文**（会话级，挂 hook）；
+**两段都有工具策略闸门**：agent 的工具表里没有 `spec` 就都不注入（用户 2026-11-29：「90% 情况我都不给
+agent spec」——没这个工具却给它索引，只会诱导它去调一个调不了的工具）。
 `spec select` 直接返回全文，因此不依赖提示词也能干这一步。
 
 ### 8.1 提示词资产（**改提示词先看这张表**）
@@ -140,7 +142,7 @@ Flutter UI 进程（lib/）                     核心进程（packages/tree_cor
 | 提示词 | 源码（唯一真源） | 运行期落点 |
 | --- | --- | --- |
 | 默认系统提示词（`defaultSystemPromptSeed`） | settings/prompt_store.dart | 播种/重置时写入 `<工作空间>/.self/system_prompt.md`，再作为**全局基础段**注入（`systemPromptFileProvider`，2026-11-29 接线）；当轮生效的个人提示词仍以 `agent.system_prompt` 为准（UI「agent 配置 → 系统提示词」）。**基础段不承载 Spec 口径**（用户 2026-11-29：90% 场景不挂规范），出厂旧模板（含 `## Spec 维护` / `spec select`）在首次预热时自动换成新模板并备份 `.bak.<n>` |
-| 系统提示词拼装顺序（`systemPromptWithWorkspace`） | agent/workspace_prompt.dart | 身份段 + 系统架构段 + **全局基础段**（`.self/system_prompt.md`）+ agent 自己的 `system_prompt` + 工作空间软约束 + Spec 索引 + 已选 Spec 全文 + **记忆段**（AGENT-MEM M4：L0/L1/L2 得分注入，只在快照重建时刷新） |
+| 系统提示词拼装顺序（`systemPromptWithWorkspace`） | agent/workspace_prompt.dart | 身份段 + 系统架构段 + **全局基础段**（`.self/system_prompt.md`）+ agent 自己的 `system_prompt` + 工作空间软约束 + Spec 索引 + 已选 Spec 全文 + **记忆段**（AGENT-MEM M4：L0/L1/L2 得分注入，只在快照重建时刷新）。后四段各有 provider 闸门：基础段未预热不注入、Spec 两段要求工具表里有 `spec`、记忆段未预热不注入 |
 | 内置 Spec 模板（`kBuiltinSpecs` / `kBuiltinSpecTexts`：general-task / hard-task / team-meeting / plugin-creator + 四条共享的「第 0 步」） | spec/builtin_specs.dart | `.tree/<agent_id>/.self/spec/<id>.md`——**核心管理的快照**：模板内容变了就刷新（旧副本备份成 `<id>.md.bak.<n>`），副本 `version` 高于模板则保留不动 |
 | 插件开发指南（模型读的协议口径） | [plugin-development.md](plugin-development.md) | 选中 `plugin-creator` 规范时播种到 `.self/docs/plugin-development.md`（spec/builtin_spec_assets.dart + [plugin/plugin_guide.dart](../packages/tree_core/lib/src/plugin/plugin_guide.dart)） |
 | 附件说明片段（`attachmentPrompt`） | agent/attachment_prompt.dart | 拼进 user 消息的附件路径说明；生成与压缩估算**共用同一份**（逐字一致） |

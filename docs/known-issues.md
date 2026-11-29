@@ -3053,7 +3053,7 @@ Tree 的 agent shell 里 `gh` 之类仍然找不到；只有整套重启才可�
 
 ## #54 插件化后系统提示词的三个 provider 无生产接线（Spec 索引 / 已选全文 / 工作空间提示词文件）
 
-**状态**：**部分修复**（2026-11-29）：`systemPromptFileProvider` 已接线（见下）；`specIndexProvider` / `selectedSpecsProvider` **仍无生产接线**，按用户 2026-11-29 的口径暂缓（"90% 情况都不给 agent spec"）——需要 spec 体系时再接，接法同本条目「修复方向」。
+**状态**：**已修复**（2026-11-29）：三个 provider 全部接线，且 Spec 两段带**工具策略闸门**——agent 的工具表里没有 `spec` 就不注入（用户 2026-11-29：「90% 情况我都不给 agent spec」；给它索引等于诱导它去调一个调不了的工具）。
 
 **已修部分（2026-11-29）**：`AgentRuntime` 构造器里 `systemPromptFileProvider = (agent) => promptStore.cached(agent.id)`，`promptStatePrewarm` 追加 `await promptStore.refresh(agentId)`（读盘 + 缺失播种 + 出厂旧模板迁移）。语义：该文件进**全局基础段**，且**不承载 Spec 口径**（种子已去掉 `## Spec 维护` 与强制 `spec select`）。回归：`test/prompt_store_test.dart`（cached 契约 / 旧模板迁移 / 用户文件不动 / 种子不含 spec）。
 
