@@ -118,6 +118,10 @@ Flutter UI 进程（lib/）                     核心进程（packages/tree_cor
   `level`；新建成员**恒为无模型 + 待审核**，用户赋模型并审核后才接活（`reviewBlock` 闸门）。
 - **没有"任务"对象**：派活就是 `message send_message`；`wait_for` 用"先观测到 working 再转 idle"判完成，
   没有静态时长上限；成员/链路失联 ⇒ 返回**部分结果 + 未响应者清单**，不整体失败。
+- **正文靠"拉"不靠"推"**：成员完成**不会**把结果送到任何人面前（只落它自己的会话）；
+  `wait_for` 会把成员**本次等待期间**的最后一段正文作为 `report` 带回（超限首尾折叠），
+  完整交付仍须在派活消息里写明回执要求。`subagent` 的后台完成报告是**自动注入**——
+  两套语义不同，不可混用（见 [known-issues.md](known-issues.md) #63）。
 - **会话归集**：派活默认落在**发起这一跳的会话**（`ToolInvocation.sessionId`），成员的执行与回信因此都留在
   用户当前会话里（teammates 窗口按会话过滤，才看得到进度）。
 - **活动日志**：`.self/activity.log`（真实路径 `.tree/<agent_id>/.self/activity.log`），
