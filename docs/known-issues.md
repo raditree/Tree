@@ -3368,6 +3368,36 @@ run_id 登记进程组 → 本机转发取消 → 目标机 `kill -- -<pgid>`。
 
 ---
 
+## #62 `plugin.suspend` 对**正在跑的 UI 插件**回「没有在跑」，而 `plugin.state` 同时说 running
+
+**状态**：未处理（2026-11-29 10:23 换 UI 成品时现场发现）。**影响**：只是没法"先挂起、
+趁进程退出时换文件"这一步；`restart` 走的是另一条命令，**带 keep_state 的热重启正常**
+（实测挂起 → 换成品 → 第 3 代拉起，窗口切片 `w1` 恢复，`resumed: true`）。
+
+### 现象 / 证据（同一时刻、同一个 plugin_id）
+
+```
+plugin.state(tree.ui.default)  → running: true, lifecycle: ready, generation: 2,
+                                 suspendable: true, command: ...\tree.ui.default\tree_ui.exe
+plugin.suspend(tree.ui.default) → 失败：插件 tree.ui.default 没有在跑 ⇒ 无得可挂起
+plugin.restart(tree.ui.default, keep_state) → ok, generation 3, windows[0].resumed = true
+```
+
+### 根因（待查）
+
+`suspend` 的"在跑"判据与 `state` 的不一致：可能读的是**本 team 作用域内的入口表**
+（UI 插件带 `runtime: ui` + 窗口，可能不在同一张表里），而 `state` 读的是全局注册表；
+也可能 `suspend` 要求调用方先给 `window_id`/`team_id`。`restart` 内部走的是
+"下 dump → 等退出 → 重新拉起"的窗口路径，所以它不受影响。
+
+### 修复方向
+
+1. `plugin.suspend` 的"在跑"判据与 `plugin.state` 同源（找不到时回"为什么找不到"，
+   而不是"没有在跑"这句会误导人的话）；或
+2. 文档/工具描述里写清：UI 插件用 `restart`（内部已含挂起），不要单独 `suspend`。
+
+---
+
 ## #61 `production_normalize_page_test`「rewrite 未确认时 apply 禁用」在 `e5968a9` 之后**必红**（tearDown 时假核心被关，请求还在路上）
 
 **状态**：未处理（2026-11-28 21:0x 由滚动线全量跑发现并 bisect；**不是**滚动切片引入的）。
