@@ -3659,6 +3659,10 @@ hooks 日志就写在那里）。修复方向：`AgentRuntime` 起来时按"工�
 
 **状态**：**已修复**（2026-11-29，用户定稿格式）。信封实现见
 `plugins/tree.agent/lib/src/message/notice_envelope.dart`，测试 13 条。
+**追加口径**（同日，用户看到现场提示后定）：**不按通道豁免**——`role=system` 的
+`system_message` / tip 只要"不是用户说的却进了上下文"也一律套，其中「热重启续跑」说明
+tip 是手搓 `CoreMessage`、不走消息机，故在构造处直接写 `contentForModel`（落库正文保持干净，
+去重仍按 `content.startsWith` 判）。
 **影响**：目标 agent 会把"队友顺便提一句"当成用户的追加要求去做，越过原始用户要求
 （同一形态的另一面就是 #63：把"成员结果会自动进会话"当成既成事实）。
 
