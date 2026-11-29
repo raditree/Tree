@@ -3707,5 +3707,10 @@ hooks 日志就写在那里）。修复方向：`AgentRuntime` 起来时按"工�
 - `test/message_machine_test.dart`（4 条）：`deliver` 落库正文仍是 `[来自 X]` 而
   `contentForModel` 是 `TeammateMessage` 信封；`wake` 的 hook 通知落库干净、插入点交给模型的
   是 `SystemNotice` 信封；临时员工报告是 `SubagentReport` 信封（带名字）；用户消息不带信封。
+- **名字只出现一次**（2026-11-29 现场追加）：`deliver` 拼的 `[来自 X] ` 只给界面，
+  送模型那份由 `_stripSenderPrefix` 剥掉（`<teammate-name>` 已经是名字）。实测落库证据：
+  lane-g-frontend 16:47:36 那条 task 的 `content_for_model` 形如
+  `<NOTICE>…<TeammateMessage><teammate-name>RadiPPT</teammate-name><content>[来自 RadiPPT] # G⑤ 派单…`
+  —— 信封**已生效**，用户看到的 `[name]content` 是 `<content>` 里的旧前缀重复。
 
 ---
