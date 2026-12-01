@@ -414,9 +414,9 @@ M6 验收后暴露三项工具面缺口：没有 `update`、手动写入不治�
 | ID | 拍板 | 落地 |
 | --- | --- | --- |
 | **D16** | 记忆时间统一用**绝对日期**：`2026-11-28`；`updatedAt` 与 `createdAt` 不同日时追加 `2026-11-30 更新`。注入段、`recall`、`merge_show`、UI 卡片四处的口径一致 | `memory_record.dart`（`memoryTimeLabel`）/ `memory_section.dart` / `memory_tool.dart` / UI `agent_memory_panel.dart` |
-| **D17** | `in` **不再阻塞式查重**：直接落库，写入后做一次相似度扫描，把 Top 3 相似条目连同 `id` 一并回给模型（模型据此 `update` 或 `merge`）。新增两个治理动作：`merge`（≥2 条合并为**新 id**，被合并条目全部归档、`reason=merged:<newId>`，可 `restore` 回溯）与 `merge_show`（对全部 active 条目做**只读**两两相似扫描，按相似簇输出，供主动整理） | `memory_tool.dart` / `memory_vectors.dart` / `memory_delegate.dart`（POST 回包同口径附 `similar`） |
+| **D17** | `in` **不再阻塞式查重**：直接落库，写入后做一次相似度扫描，把 Top 3 相似条目连同 `id` 一并回给模型（模型据此 `update` 或 `merge`）。新增两个治理动作：`merge`（≥2 条合并为**新 id**，**必须同时给出合并后的 `content`**，被合并条目全部归档、`reason=merged:<newId>`，可 `restore` 回溯）与 `merge_show`（对全部 active 条目做**只读**两两相似扫描，按相似簇输出，供主动整理） | `memory_tool.dart` / `memory_vectors.dart` / `memory_delegate.dart`（POST 回包同口径附 `similar`） |
 | **D18** | `update` 与 REST `PATCH` 同语义：`id` + 可改字段（`title/content/tag/type/level/importance/confidence/keywords/recall_conditions`）；`version` 自增、旧版进 L4、`lastDecayAt` 刷新为当前时间；**允许改 level**（L0/L1/L2），归档条目必须先 `restore`。拒绝空 tag（schema 不变量）与 title/content 同时为空 | `memory_tool.dart` / `memory_delegate.dart` / UI 编辑弹窗放开 level |
 
 - 相似判据仍走 D8 单一真源：同模型向量优先 cosine（阈值 `cluster.similarity`），缺向量回退正文 Jaccard（阈值 `cluster.lexicalJaccard`）；`merge_show` 不额外调用 embedding，只消费库内已有向量。
-- `merge` 的新条目：来源取并集（同会话取最高分）、`importance/confidence/relevance` 取最大、`createdAt` 取最早、`updatedAt/lastDecayAt=now`、level 缺省取被合并条目中最高层级、type 缺省取众数、tag 取并集。
+- `merge` 的新条目：**`content` 必填**（调用方给出的统一表述，禁止拼接源条目原文，否则每次合并都会线性变长，2026-12-01 补充）；`title` 缺省沿用信息量最高（importance 最大）的来源标题，不拼接；来源取并集（同会话取最高分）、`importance/confidence/relevance` 取最大、`createdAt` 取最早、`updatedAt/lastDecayAt=now`、level 缺省取被合并条目中最高层级、type 缺省取众数、tag/keywords 取并集。缺 `content` 时整批拒绝、不动库。
 - **不在本轮**：自动合并（不替用户做删除决定）；`merge_show` 的审计留痕；重复条目的一键合并 UI。
