@@ -418,5 +418,22 @@ M6 验收后暴露三项工具面缺口：没有 `update`、手动写入不治�
 | **D18** | `update` 与 REST `PATCH` 同语义：`id` + 可改字段（`title/content/tag/type/level/importance/confidence/keywords/recall_conditions`）；`version` 自增、旧版进 L4、`lastDecayAt` 刷新为当前时间；**允许改 level**（L0/L1/L2），归档条目必须先 `restore`。拒绝空 tag（schema 不变量）与 title/content 同时为空 | `memory_tool.dart` / `memory_delegate.dart` / UI 编辑弹窗放开 level |
 
 - 相似判据仍走 D8 单一真源：同模型向量优先 cosine（阈值 `cluster.similarity`），缺向量回退正文 Jaccard（阈值 `cluster.lexicalJaccard`）；`merge_show` 不额外调用 embedding，只消费库内已有向量。
+- 本轮口径后续被 §11.4 的 D19/D20 修订（增量提取、去重判据、矛盾合并），本节其余结论不变。
 - `merge` 的新条目：**`content` 必填**（调用方给出的统一表述，禁止拼接源条目原文，否则每次合并都会线性变长，2026-12-01 补充）；`title` 缺省沿用信息量最高（importance 最大）的来源标题，不拼接；来源取并集（同会话取最高分）、`importance/confidence/relevance` 取最大、`createdAt` 取最早、`updatedAt/lastDecayAt=now`、level 缺省取被合并条目中最高层级、type 缺省取众数、tag/keywords 取并集。缺 `content` 时整批拒绝、不动库。
 - **不在本轮**：自动合并（不替用户做删除决定）；`merge_show` 的审计留痕；重复条目的一键合并 UI。
+
+### 11.4 M8 修订（2026-12-01，用户拍板，只做止血 + 防回归）
+
+M7 上线后实测：某 agent 记忆库 484 条 active、前 46 个相似簇里数十条近乎逐字重复。根因是**管道每轮全量重扫 + 去重硬门漂移**，不是工具面问题。本期只做 P0（止血）+ P2（防回归），
+存量清理（P1）不在此列（另开任务用 `merge_show` / `merge` 治理）。
+
+| ID | 拍板 | 落地 |
+| --- | --- | --- |
+| **D19** | **水位落盘 + L2 增量**：`tick` 先读 previous L3，水位取 `内存水位 ?? overview.json 的 msg_watermark ?? 0`（重启不再从 0 重扫全量会话）；L2 只吃**本轮新消息**（不再整份 outline 重抽），提示词附「已有记忆标题 Top 80」与固定 tag 词表，`allowed type` 去掉 `summary` | `memory_pipeline.dart`（水位/顺序）/ `l2_extractor.dart`（输入与提示词） |
+| **D20** | **去重判据加固 + 矛盾零覆盖**：① 向量回填提到提取/去重之前（同一 tick 内新条目也有当前模型向量）；② 删除 tag 交集 + 同 type **硬门**，改成并列加权信号（只影响挑选，不决定是否可比）；③ 标题+正文归一化**完全相等必合并**；④ 语义词法回退从单 Jaccard 扩成 `max(Jaccard, 2-gram Dice)`；⑤ 同题但内容不同 ⇒ **不再覆盖**，`content = 新表述 + 「此前表述（YYYY-MM-DD）」+ 旧表述`，旧 version 进 L4，`needsReview=true`；⑥ `MemoryRecord` 新增 `origins`（**父级记忆 id 列表**，不递归），管道合并与工具 `merge` 都只记**直接**来源；`recall` 命中带 origins 的条目时追加 `来源：id、id` 行 | `memory_vectors.dart` / `memory_record.dart` / `memory_db.dart` / `memory_pipeline.dart` / `memory_tool.dart` |
+
+- **矛盾必须双表述**（用户底线）：即使相似度极高，只要两条叙述内容不同，合并结果**必须同时保留两种表述**并各带时间戳（新表述在前、旧表述在后），不许用新内容覆盖旧内容。
+- **origins 只存父级 id**（用户 2026-12-01 追加）：用途是特殊情况下的回溯 / 审查，不存标题与正文——两种表述已在 `content`、旧 version 在 L4 归档，重复存只会推高 token。合并过的条目被再次合并时，`origins` 只写这一层的直接来源，不展开其 `origins`（避免指数膨胀）。
+- **`merge` 增 `conflict` 布尔**（缺省 false）：true 时把各来源的原始表述按日期追加进 `content` 并置 `needsReview`；false 时仍按 D17 只写调用方给出的统一表述（源条目归档，不产生拼接链）。
+- **不在本轮**：存量重复自动清理、UI 展示 origins、向量回填限流改造、`relevance` 区分度。
+- **防回归（P2）**：`test/memory_pipeline_test.dart` 增重启水位恢复、同批两轮 tick 不新增、tag/type 漂移仍合并、无 embedding 精确/包含去重、矛盾双表述带日期；`test/memory_tool_test.dart` 增 `merge` origins 仅父级与 `recall` 输出 origins。
