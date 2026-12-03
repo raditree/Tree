@@ -20,10 +20,12 @@ const Map<String, String> pendingCoreInbound = <String, String>{};
 
 void main() {
   final Directory repoRoot = Directory('../..');
+
   /// UI 源码在插件仓（`raditree/tree-plugins`，独立 git 仓）。路径**恒写常量**：
   /// 目录不在时只是"这次不扫它"，不是路径漂移。
   const String uiRel = 'plugins/tree.ui.default/lib';
   final Directory uiRoot = Directory('${repoRoot.path}/$uiRel');
+
   /// 跨仓扫描的前置：插件仓没检出时**可见地跳过**（远端/单仓环境本来就可能没有它）；
   /// `TREE_REQUIRE_PLUGIN_REPO=1` 时缺目录仍然失败（CI 已设，保证有仓就必须真扫）。
   final String? pluginRepoSkip = _pluginRepoSkipReason(uiRoot);
@@ -207,7 +209,7 @@ void main() {
     );
   });
 
-  test('委派契约：coreOwned 35 / delegated 88 / pendingHandoffRoutes 0', () {
+  test('委派契约：coreOwned 35 / delegated 92 / pendingHandoffRoutes 0', () {
     expect(
       ApiPaths.coreOwned.length,
       35,
@@ -215,18 +217,20 @@ void main() {
     );
     expect(
       ApiPaths.delegated.length,
-      88,
+      92,
       reason:
-          '插件面 79 条（git 3 已删除；消息详情端点 +1；Provider 池 +7；'
-          '生产线 §10.2 +17，含旧产线迁移；分级记忆 AGENT-MEM +9）',
+          '插件面 92 条（git 3 已删除；消息详情端点 +1；Provider 池 +7；'
+          '折叠单元/组员 +2；自动命名设置 +2；生产线 §10.2 +17，含旧产线迁移；'
+          '分级记忆 AGENT-MEM +9）',
     );
     expect(ApiPaths.pendingHandoffRoutes, isEmpty, reason: 'A5 已清空迁移债台账');
-    expect(ApiPaths.contractRoutes.length, 123);
+    expect(ApiPaths.contractRoutes.length, 127);
     expect(
       ApiPaths.kept.length,
-      95,
+      98,
       reason:
-          'git 3 已删；UI 多窗口 +2；终端 REST +2；本地安装 +1；消息详情 +1；发布源设置 +2；'
+          'git 3 已删；UI 多窗口 +2；终端 REST +2；本地安装 +1；消息详情 +1；'
+          '折叠单元/组员 +2；自动命名设置 +1；发布源设置 +2；'
           '插件设置 REST +3（K 系列，非 delegated）；生产线 REST +12 条路径'
           '（17 条方法路由）；Provider 池 +4 条路径；'
           'store/logs/data-collection 8 条方法路由（5 条路径）已删',

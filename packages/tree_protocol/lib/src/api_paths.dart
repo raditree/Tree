@@ -55,6 +55,13 @@ abstract final class ApiPaths {
   // ── 会话 / 历史 / spec ────────────────────────────────────────────────
   static const String conversations = '/api/conversations/{agentId}';
 
+  /// 折叠组摘要单元（GET）：连续工具/思考合并成 run，折叠态只回摘要。
+  static const String conversationUnits = '/api/conversations/{agentId}/units';
+
+  /// 展开组员显示行（GET）：按 `run:<fromSeq>-<toSeq>` 分页按需返回。
+  static const String conversationRun =
+      '/api/conversations/{agentId}/runs/{runId}';
+
   /// 单条消息详情（GET）：会话历史列表页只回显示行，重负载点开按 id 即查。
   static const String agentMessageDetail =
       '/api/conversations/{agentId}/messages/{messageId}';
@@ -93,7 +100,8 @@ abstract final class ApiPaths {
   /// 单条记忆：编辑 / 修正（PATCH，version 自增）/ 移入 L4（DELETE）。
   ///
   /// 路径段名 `{memoryId}`；**不与 `/memory-config` 冲突**（后者是独立字面段）。
-  static const String agentMemoryItem = '/api/agents/{agentId}/memory/{memoryId}';
+  static const String agentMemoryItem =
+      '/api/agents/{agentId}/memory/{memoryId}';
 
   /// 记忆检索（POST：向量 / 混合，含 include_archive / query）。
   static const String agentMemorySearch = '/api/agents/{agentId}/memory/search';
@@ -164,6 +172,9 @@ abstract final class ApiPaths {
   // ── 设置 / 插件 / MCP ─────────────────────────────────────────────────
   static const String settingsFrameRate = '/api/settings/frame-rate';
   static const String settingsTokenRate = '/api/settings/token-rate';
+
+  /// 会话自动命名设置（GET 读 / POST 写）：tree.agent 承接。
+  static const String autoTitleSettings = '/api/settings/auto-title';
 
   /// 心跳判活参数（M9 规约 1.1）：I = 心跳间隔（秒）、N = 连续丢失阈值（次）。
   ///
@@ -368,8 +379,7 @@ abstract final class ApiPaths {
       '/api/production/lines/{lineId}/artifacts';
 
   /// 项目整理报告（GET，只读；写 `audit.md` 走站命令）。
-  static const String productionAudit =
-      '/api/production/lines/{lineId}/audit';
+  static const String productionAudit = '/api/production/lines/{lineId}/audit';
 
   /// 旧产线迁到全局作用域（POST，幂等；迁移旧团队目录）。
   static const String productionMigrate = '/api/production/migrate';
@@ -506,9 +516,10 @@ abstract final class ApiPaths {
   /// 若将来需要登记「无承接方的插件面」，另建语义明确的集合，不要复用本名。
   static const Set<String> pendingHandoffRoutes = <String>{};
 
-  /// **契约中归插件的全部方法路由：79 条。**
+  /// **契约中归插件的全部方法路由：92 条。**
   ///
-  /// agent 44（37 存量 + 2 新增上行改委派 + 1 消息详情 + **7 Provider 池**）+ spec 2
+  /// agent 46（37 存量 + 2 新增上行改委派 + 1 消息详情 + 7 Provider 池 +
+  /// **2 折叠单元/组员**）+ 设置 2（自动命名）+ spec 2
   /// + mcp 3 + files 13 + 生产线 17（§10.2 读 8 / 写 8 / **旧产线迁移 1**）。
   /// **git 3 已按用户决定删除**（2026-10-25）。L-28 起它不是运行期白名单：
   /// 放行由 [delegationPatternError] 的命名空间规则 + 归属表冲突检测决定；
@@ -543,8 +554,10 @@ abstract final class ApiPaths {
     'DELETE $provider',
     'POST $providerRefresh',
     'GET $providerModels',
-    // 会话 / 历史（9）
+    // 会话 / 历史（11）
     'GET $conversations',
+    'GET $conversationUnits',
+    'GET $conversationRun',
     'GET $agentMessageDetail',
     'DELETE $conversations',
     'GET $agentSessions',
@@ -553,6 +566,9 @@ abstract final class ApiPaths {
     'PATCH $agentSession',
     'DELETE $agentSession',
     'POST $agentSessionSpecs',
+    // 设置（2）：会话自动命名
+    'GET $autoTitleSettings',
+    'POST $autoTitleSettings',
     // 维护（3）
     'POST $agentReset',
     'POST $agentCompact',
@@ -700,6 +716,9 @@ abstract final class ApiPaths {
     providerRefresh,
     providerModels,
     conversations,
+    conversationUnits,
+    conversationRun,
+    autoTitleSettings,
     agentMessageDetail,
     agentSessions,
     agentSession,
