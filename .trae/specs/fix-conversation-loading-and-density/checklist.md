@@ -1,0 +1,21 @@
+- [x] `GET /api/conversations/{agentId}/units` 按可视单元分页；连续工具/思考合并为 `run` 单元，单条工具也成组；`total`/`offset`/`has_more` 以单元计
+- [x] `run` 单元带 `from_seq`/`to_seq`/`tool_count`/`thinking_count`/`tool_counts_by_name`/`anchor_id`；不写回 `messages_display` 存储
+- [x] `before`/`at`/`from` 在单元下标上寻址；跨页长组两次返回同一 `unit_id` 与稳定计数
+- [x] `GET /api/conversations/{agentId}/runs/{runId}` 按 seq 区间分页返回组员**显示行**；参数/结果仍走详情端点；非法 runId 不抛 500
+- [x] `tree_protocol` 注册两条新 GET 并纳入访问控制；allow/deny 用例通过
+- [x] 主对话页折叠态 feed 只有 `run` 单元，没有 500 条组员显示行；折叠 500 条工具首帧不构建 500 个零高度子项
+- [x] `MessageList` 的 `itemCount = trailingCards + visualRows.length + 1`；折叠组只占 1 个子项
+- [ ] 最旧端是长 `run` 时补页后可以继续向上滚；无用户输入 20 帧内补页 ≤1；`maxScrollExtent` 能增长
+- [x] 滑块按可视单元下标算几何；不再出现"拇指显示还有很多但滚不动"
+- [x] `kMessageFeedMaxUnits` 真正执行；裁剪按可视单元/像素；窗口不无限增长
+- [x] 展开 500 条工具只拉第一页组员（默认 200）；控制条钉住、组员向下展开；有"加载更多"
+- [x] 收起后组员 visualRow 与显示行释放；展开/收起控制条上方零位移
+- [x] 加载失败显示"加载失败，点击重试"；不改变控制条位置、不影响其它行
+- [x] 按消息 id 定位落在 run 内部时定位到控制条（并展开到组员或明确记录行为）
+- [ ] `ScrollDriver` 到达目标才完成；10 格滚轮在 0.3/0.8/1.5 下位移误差 ≤5%
+- [ ] 展开 50 条工具：行距 ≥32px 或每 20 条一条分隔；无卡片壳；展开/收起内容零跳变
+- [ ] 实机核对用户所指的"工具卡片"来源：工具行本体为纯文本行（或按 RENDER M1 修复）；引用块/用户气泡/右侧详情另行记录
+- [ ] `kWorkingTailExempt` 降到 1~2，屏幕上折叠依赖锚点事务而非"屏幕上不折"
+- [ ] 队友窗口 raw 模式与实时增量回归；主/队友窗口无重复/丢行
+- [x] 旧 `/api/conversations/{agentId}` 端点行为不变（消息数、历史页、提问卡片定位）
+- [ ] `dart analyze` / `dart test`（tree.agent、tree_protocol）、`flutter analyze` / `flutter test`（tree.ui.default）全量通过且无新增告警
