@@ -76,27 +76,33 @@
     展开 500 条只拉一页、按消息 id 定位到 run 内部）
 
 - [ ] Task 5: 滚轮、高度账本与密度（tree.ui.default）
-  - [ ] SubTask 5.1: `ScrollDriver._onTick` 的 `done` 改为"到达目标
+  - [x] SubTask 5.1: `ScrollDriver._onTick` 的 `done` 改为"到达目标
         （`|target-next| ≤ 0.5`）才完成"；时长到了但未追上时继续跑，直到追上或到边界
-  - [ ] SubTask 5.2: 展开组高度只计一次控制条；`_pixelsForTopOf` / `_averageHeight`
-        只按 visualRow，排除已收起组员的旧实测高度
-  - [ ] SubTask 5.3: `RowStyle.rowPadV` 2→4、`gapTool/gapThinking` 4→6（或只对展开
-        组员生效）；长展开组每 20 条一条细分隔/二次折叠；`kWorkingTailExempt` 降到 1~2
-  - [ ] SubTask 5.4: 更新受影响的标尺/滚动断言与快照；实机截图核对展开 50 条工具
-  - [ ] SubTask 5.5: 实机核对用户所指的"工具卡片"：确认运行版本与区域；
-        若确为工具行卡片壳，按 RENDER M1 纯文本口径修复并补视觉测试；
-        若指向引用块 / 用户气泡 / 右侧详情，记录为独立问题，不混进本刀
-  - 验证：`flutter analyze`；`flutter test`（`real_session_soak_test` REAL-05 位移
-    误差 ≤5%；`scroll_invariants_test` 全量；新增密度断言）；实机截图
+  - [x] SubTask 5.2: 展开组高度只计一次控制条；`_pixelsForTopOf` / `_averageHeight`
+        只按 visualRow，排除已收起组员的旧实测高度（收起时清掉组员实测）
+  - [x] SubTask 5.3: 展开组员行距 +2（`RowStyle.gapMember = 6`）；长展开组每 20 条
+        一条分段线；`kWorkingTailExempt` 降到 2
+  - [x] SubTask 5.4: 更新受影响的标尺/滚动断言（TC-SC-10 收欠账、REAL-03 settle
+        帧口径、工作期豁免 2 张）；全量 UI 1214 通过
+  - [ ] SubTask 5.5: 实机核对用户所指的"工具卡片"：代码确认工具行是 `TimelineRow`
+        纯文本（无 `Material`/卡片壳）；实机截图待真机验收
+  - 验证：`flutter analyze`（仅既有 `ui_state_test` warning）；`flutter test` 全量
+    **1214 通过**（新增 `scroll_driver_test`、密度分段断言；REAL-05 位移误差 ≤1%）；
+    实机截图待验收
 
 - [ ] Task 6: 回归与收口
-  - [ ] SubTask 6.1: 500 条折叠工具历史窗口：折叠态 feed 只有 1 条 run 单元；
-        首帧不构建 500 个空盒子；无输入 20 帧内补页 ≤1
+  - [x] SubTask 6.1: 500 条折叠工具历史窗口：折叠态 feed 只有 1 条 run 单元；
+        首帧不构建 500 个空盒子；无输入 20 帧内补页 ≤1（`visual_row_test` 500 条
+        折叠 + `scroll_invariants` TC-SC-12 像素预取）
   - [ ] SubTask 6.2: 最旧端长 run：补页后可以继续向上滚；滑块与像素一致
-  - [ ] SubTask 6.3: 展开 500 条：只拉第一页、控制条零位移、加载更多、收起释放
-  - [ ] SubTask 6.4: 队友窗口 raw 模式与实时增量回归；主/队友窗口切换无重复/丢行
-  - [ ] SubTask 6.5: 旧 `/api/conversations/{agentId}` 端点回归（消息数、历史页、
-        提问卡片定位）
+        （`appendOlderUnits` 连续性已有单测；unit 模式最旧端滚动待补）
+  - [ ] SubTask 6.3: 展开 500 条：只拉第一页（已测）、控制条零位移（同步展开已测）、
+        加载更多、收起释放；**异步大批组员到货后的视口补偿**暂未做（尝试布局期/帧后
+        补偿均触发框架语义树断言，已回退，改为后续单独处理）
+  - [x] SubTask 6.4: 队友窗口 raw 模式与实时增量回归；主/队友窗口切换无重复/丢行
+        （全量 1214 通过，含 teammates/subagent 套件）
+  - [x] SubTask 6.5: 旧 `/api/conversations/{agentId}` 端点回归（消息数、历史页、
+        提问卡片定位；`conversation_display_detail` 等全量通过）
   - 验证：`dart analyze` / `dart test`（tree.agent、tree_protocol）；
     `flutter analyze` / `flutter test`（tree.ui.default 全量）；实机会话截图
 

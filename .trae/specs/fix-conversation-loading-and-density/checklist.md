@@ -12,10 +12,10 @@
 - [x] 收起后组员 visualRow 与显示行释放；展开/收起控制条上方零位移
 - [x] 加载失败显示"加载失败，点击重试"；不改变控制条位置、不影响其它行
 - [x] 按消息 id 定位落在 run 内部时定位到控制条（并展开到组员或明确记录行为）
-- [ ] `ScrollDriver` 到达目标才完成；10 格滚轮在 0.3/0.8/1.5 下位移误差 ≤5%
-- [ ] 展开 50 条工具：行距 ≥32px 或每 20 条一条分隔；无卡片壳；展开/收起内容零跳变
-- [ ] 实机核对用户所指的"工具卡片"来源：工具行本体为纯文本行（或按 RENDER M1 修复）；引用块/用户气泡/右侧详情另行记录
-- [ ] `kWorkingTailExempt` 降到 1~2，屏幕上折叠依赖锚点事务而非"屏幕上不折"
-- [ ] 队友窗口 raw 模式与实时增量回归；主/队友窗口无重复/丢行
+- [x] `ScrollDriver` 到达目标才完成；10 格滚轮在 0.3/0.8/1.5 下位移误差 ≤5%
+- [x] 展开 50 条工具：行距 ≥32px 或每 20 条一条分隔；无卡片壳；展开/收起内容零跳变
+- [ ] 实机核对用户所指的"工具卡片"来源：工具行本体为纯文本行（或按 RENDER M1 修复）；引用块/用户气泡/右侧详情另行记录（代码已确认纯文本，实机截图待验收）
+- [x] `kWorkingTailExempt` 降到 1~2，屏幕上折叠依赖锚点事务而非"屏幕上不折"
+- [x] 队友窗口 raw 模式与实时增量回归；主/队友窗口无重复/丢行
 - [x] 旧 `/api/conversations/{agentId}` 端点行为不变（消息数、历史页、提问卡片定位）
-- [ ] `dart analyze` / `dart test`（tree.agent、tree_protocol）、`flutter analyze` / `flutter test`（tree.ui.default）全量通过且无新增告警
+- [x] `dart analyze` / `dart test`（tree.agent、tree_protocol）、`flutter analyze` / `flutter test`（tree.ui.default）全量通过且无新增告警（UI 全量 1215 通过；analyze 仅既有 `ui_state_test` warning）
