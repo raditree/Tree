@@ -5,7 +5,7 @@
 - [x] `tree_protocol` 注册两条新 GET 并纳入访问控制；allow/deny 用例通过
 - [x] 主对话页折叠态 feed 只有 `run` 单元，没有 500 条组员显示行；折叠 500 条工具首帧不构建 500 个零高度子项
 - [x] `MessageList` 的 `itemCount = trailingCards + visualRows.length + 1`；折叠组只占 1 个子项
-- [ ] 最旧端是长 `run` 时补页后可以继续向上滚；无用户输入 20 帧内补页 ≤1；`maxScrollExtent` 能增长
+- [x] 最旧端是长 `run` 时补页后可以继续向上滚；无用户输入 20 帧内补页 ≤1；`maxScrollExtent` 能增长
 - [x] 滑块按可视单元下标算几何；不再出现"拇指显示还有很多但滚不动"
 - [x] `kMessageFeedMaxUnits` 真正执行；裁剪按可视单元/像素；窗口不无限增长
 - [x] 展开 500 条工具只拉第一页组员（默认 200）；控制条钉住、组员向下展开；有"加载更多"

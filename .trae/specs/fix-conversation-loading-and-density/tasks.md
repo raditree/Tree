@@ -94,11 +94,17 @@
   - [x] SubTask 6.1: 500 条折叠工具历史窗口：折叠态 feed 只有 1 条 run 单元；
         首帧不构建 500 个空盒子；无输入 20 帧内补页 ≤1（`visual_row_test` 500 条
         折叠 + `scroll_invariants` TC-SC-12 像素预取）
-  - [ ] SubTask 6.2: 最旧端长 run：补页后可以继续向上滚；滑块与像素一致
-        （`appendOlderUnits` 连续性已有单测；unit 模式最旧端滚动待补）
-  - [ ] SubTask 6.3: 展开 500 条：只拉第一页（已测）、控制条零位移（同步展开已测）、
-        加载更多、收起释放；**异步大批组员到货后的视口补偿**暂未做（尝试布局期/帧后
-        补偿均触发框架语义树断言，已回退，改为后续单独处理）
+  - [x] SubTask 6.2: 最旧端长 run：补页后可以继续向上滚；滑块与像素一致
+        （`appendOlderUnits` 连续性已有单测；unit 模式最旧端滚动见
+        `visual_row_test` "unit 最旧端补页"：补页后 `maxScrollExtent` 增长、
+        无输入 20 帧补页 ≤1、还能继续上滚；同时补上 revision 变化时的
+        `sliver.markNeedsLayout()` —— 不标的话视口外新子项会让 `maxScrollExtent`
+        沿用旧值 = 假顶端）
+  - [x] SubTask 6.3: 展开 500 条：只拉第一页（已测）、控制条零位移（同步展开已测）、
+        加载更多、收起释放；**异步大批组员到货后的视口补偿改用"分窗 + 定高骨架"**：
+        展开只渲染 20 条（`kExpandedVisibleStep`），未到货组员用同高骨架占位，
+        到货后 1:1 替换 ⇒ 无需布局期/帧后补视口（原方案会触发语义树断言，已删除）；
+        「展开更多」每步 +20、按状态行锚点钉住
   - [x] SubTask 6.4: 队友窗口 raw 模式与实时增量回归；主/队友窗口切换无重复/丢行
         （全量 1214 通过，含 teammates/subagent 套件）
   - [x] SubTask 6.5: 旧 `/api/conversations/{agentId}` 端点回归（消息数、历史页、
