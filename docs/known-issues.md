@@ -3714,3 +3714,105 @@ hooks 日志就写在那里）。修复方向：`AgentRuntime` 起来时按"工�
   —— 信封**已生效**，用户看到的 `[name]content` 是 `<content>` 里的旧前缀重复。
 
 ---
+
+---
+
+## #69 集成终端（Ctrl+J）打开后永远空白：终端帧缺 team_id 被核心广播站整帧拒投
+
+**状态**：已修复（2026-12-03；真机对照 + 三层测试）
+**影响**：Ctrl+J 的集成终端对**所有本机 / SSH agent 完全不可用**——面板能打开、标题栏显示 `cmd.exe · <工作目录>`，但屏幕区永远空白、没有提示符、敲键无反应（命令其实执行了，只是回显看不到）。
+
+### 现象（用户原话）
+
+「UI 持续为空（只弹起含标题的 cmd 窗口，没有输入行）」。
+
+已排除"真的弹出 cmd 窗口"：起会话前后本机可见窗口列表一致，新建 `cmd` / `conhost` 的 `MainWindowHandle=0`（ConPTY 客户端不该有窗口）。那条"标题"是面板工具条渲染的 `shell · cwd`，来自 `POST /api/terminal/{local|ssh}/sessions` 的 **REST 回包**，不是终端帧。
+
+### 根因
+
+执行器插件把终端输出发到自建广播站时，消息信封只带 `mode_key`、**没带 `team_id`**：
+
+- `plugins/local_executor/local_executor_plugin.dart` 的 `publish` 闭包（原来：`'scope': {'mode_key': 'local'}`）；
+- `plugins/ssh_executor/lib/src/plugin_loop.dart` 的 `_publishTerminal`（原来：`'scope': {'mode_key': 'ssh'}`）。
+
+核心的投递闸门是 fail-closed：`_handleStationTrigger` → `_resolveSubscriptionScope`（`plugin_bus.dart:5619`）解析出 `team_id=''` → `BroadcastStation.publish` 先过 `checkScope`（`station_instance.dart:743`）→ `StationIsolation.checkMessageScope`（`station_scope.dart:264-268`）因 team 为空**整条拒绝**，只把原因写进 `result.skipped`；插件 `unawaited` 不看回包 ⇒ **完全静默**（站点只涨 `skipped_scope`，`board_seq` 不动）。
+
+更上一层：核心 A5 后不持有 agent/team 领域数据，`callSiteContext` **生产不接线**（`plugin_bus.dart:5890`），所以"插件带 agent_id 让核心补 team"在生产不成立；而核心委派信封**本来就原样透传** query 的 `team_id`（`core_server.dart` 的 `passthrough('team_id')`），只是 UI 建会话时没传。
+
+### 证据（真机，2026-12-03）
+
+1. `/api/meta` 的 10 条终端委派路由 + 2 个终端广播站都在，owner 正确；`POST /api/terminal/local/sessions` → 200，`/input` → 200；`local_executor.log` 有 `[pty] ConPTY 已起进程`、关闭时 `子进程已结束：退出码 3221225786`（`0xC000013A`，关会话的正常表现）；
+2. **`stations.yaml` 里 `plugin.local_executor.broadcast.terminal` 的 `board_seq` 恒为 0**（同文件其他站 19 / 1607）；触发输出后文件刚落盘仍是 0；
+3. 修复后同一台机器上对照（`dart .self/tools/terminal_probe.dart`，真核心 + 真插件 + 真 WS 订阅）：
+   - `--team none`：`board_seq` **6 → 6**（不变），订阅者 0 帧；
+   - `--team probe-team`：**6 → 9**（增长），订阅者收到 3 帧 / 214 字节 = cmd 横幅 + 提示符；完整一轮（建会话 + 输入）收到 5 帧 / 318 字节，含命令回显 `tree-probe-ok`；
+4. 插件日志出现新加的可观测行：`终端输出被核心拒投（第 N 帧起）：广播被拒：消息缺少 team_id…` 与 `终端输出已恢复投递（此前 3 帧被拒：…）`。
+
+### 修复（A 方案：核心零改动）
+
+1. **UI**（`plugins/tree.ui.default`）：`TerminalTransport.open` 增 `required String teamId`；`CoreTerminalTransport` 把它放进建会话 query 的 `team_id`；`TerminalPanel` 增 `required this.teamId` 并由 `_open()` 传下去；`message_panel` 传 `agent.teamScopeId`（成员回指团队 TOP，与 `tree.agent` 的 `_effectiveTeamOf` 同口径）。
+2. **两个执行器插件**：会话记住 `teamId`（`_TerminalSession.teamId` / `_SshTerminal.teamId`），**每一帧**（output 与 exit）的 `scope` 都带 `team_id`；来源优先级 = 委派信封顶层 `team_id` → `scope.team_id` → 请求体，都没有就留空（不猜一个蒙混）。
+3. **不再静默**：建会话时没有 team 打一条告警；投递回包检查 `ok` / `result.skipped`，被拒时**同因去重**记一条（恢复时也记），避免每帧刷屏。
+
+### 验证
+
+- `plugins/local_executor --selftest`：**50 通过 / 0 失败**（新增"每一帧都带 team_id"断言）；
+- `plugins/ssh_executor`：`dart test` **188 通过**（新增 output / exit 两帧都带 `team-ssh`）；
+- UI：`flutter test test/terminal_panel_test.dart` **27 通过**（新增「建会话必须把团队归属交下去」）；
+- 核心端到端：`packages/tree_core/test/ui_station_ws_test.dart` 新增「终端输出站：信封缺 team_id 整帧被拒（UI 收不到），带上 team_id 才送达」——真广播站 + 真 WS 桥 + 真 UI 订阅路径。此前 local_executor 自检直接调 `TerminalSessions`、ssh 侧用假 `publish`、UI 用内存桩，**没有一条测试穿过这一段**，所以故障能活到真机。
+
+### 顺带发现（未修，各自独立）
+
+1. **热重启 `local_executor` 后 tree.agent 不重登记租约**：租约表在插件进程内存里，`terminal` 等本机工具会持续报 `lease_unknown`（「租约 … 未登记（插件进程可能重启过）」），直到重启 `tree.agent`。本次现场踩到，靠热重启 tree.agent 恢复。
+2. **执行器插件的 `api/delegate` 只读 `body`、不读 `body_path`**：核心在请求体"长度未知"（分块传输，无 Content-Length）或超 1 MiB 时会把 body 落盘并给 `body_path`，插件这时看到的是**空 body**（症状：`session_id` 被重新生成、`columns` 回落默认值）。UI 的 http 客户端带 Content-Length，生产未受影响；诊断脚本必须显式设 `contentLength`。
+
+---
+
+## #70 集成终端关会话把插件卡死（UI 报「请求失败（HTTP 504）」、local_executor 心跳丢失）
+
+**状态**：已修复（2026-12-04；真机连续 5 轮开关 + `Attempt` 计数对照）
+**影响**：关一次终端标签就可能让 `local_executor` 永久卡死——之后**任何**终端请求都等不到回包（UI 显示 `请求失败（HTTP 504）`），并且插件心跳丢失被判 degraded；同一个插件的本机工具（`terminal` / `fs.*`）一起失效。
+
+### 现象
+
+- UI 终端面板直接显示「请求失败（HTTP 504）」，下面只有一个光标块；
+- 核心日志：`插件 local_executor 心跳丢失 ⇒ degraded（不自动终止，可显式重启）… 连续 3 次心跳未达`；
+- 插件日志疯狂重复 `Attempt:N waiting for isolate _ptyReadLoop to check in`，**刷了 69270 行**，从 2026-12-03 晚持续到 12-04 中午（用户原话："这个命令卡着一天"）；
+- 现场还留了一个"杀不掉也收不了尾"的旧实例（父进程是核心、但已不在插件表里）。
+
+### 根因
+
+`plugins/local_executor/lib/src/pty/conpty_windows.dart` 的 `close()` **顺序反了**：
+
+```
+① 关输入写端 → ② ClosePseudoConsole → ③ 等/终止进程
+→ ④ 等读 isolate 退（2s 超时）→ ⑤ readerIsolate.kill(priority: Isolate.immediate)
+→ ⑥ 才关 outputRead 句柄        ← 太晚
+```
+
+读 isolate 跑的是 `_ptyReadLoop`：它阻塞在原生 `ReadFile` 上。**只有 `outputRead` 句柄被关闭**，
+这个阻塞调用才会返回；而 `Isolate.kill(priority: Isolate.immediate)` 对一个跑在阻塞 FFI 上的 isolate
+**永远无法生效**——Dart VM 会不断重试并打印上面那行 `Attempt:N …`（每次重试一行）。于是：
+
+- 主 isolate 被这串收尾逻辑与日志拖死 ⇒ 心跳发不出 ⇒ 核心判 degraded；
+- 之后每一条 REST 委派都等不到插件回包 ⇒ 核心侧超时 ⇒ UI 看到 **504**。
+
+### 修复
+
+`close()` 重排为：关输入写端 → 等/终止进程 → **先关 `outputRead` 句柄** → `ClosePseudoConsole` →
+等读 isolate 收工（500ms 有界）→ `kill(priority: Isolate.beforeNextEvent)`（不等待、不刷屏）→ 句柄与流收尾。
+另把「关伪终端」从"先关"改成"终止进程之后关"，避免 `ClosePseudoConsole` 被还活着的客户端拖住。
+
+### 验证
+
+- `dart analyze` 零 issue；`local_executor --selftest` **50 通过 / 0 失败**（含终端会话建立/输入/关闭/exit 帧）；
+- 真机连续 **5 轮**「建会话 → 输入 `echo tree-probe-ok` → 关会话」：
+  - 每轮 `input 200`、输出 5~8 帧、**含命令回显**；
+  - 插件进程全程未重启、未 degraded；
+  - 日志里 `Attempt:` 行计数 **增量 0**（修复前每关一次就开刷）；
+- UI 侧同一时段出现 `107x23` 的会话（面板尺寸），同样"起进程 → 正常结束"。
+
+### 教训
+
+「按超时 kill 一个卡在 FFI 里的 isolate」不是兜底，是**制造死锁**：先让阻塞调用返回（关句柄），再谈收尾；
+`Isolate.immediate` 只适用于跑 Dart 代码的 isolate。

@@ -15,6 +15,24 @@
 > 下面的 `### Added` / `Changed` / `Fixed` / `Docs` 是**首个版本（从零重写）的总览**：
 > 断言上百条无法逐条列举，保留总览形态，不再往里加条目。
 
+## [Unreleased] — 2026-12-04
+
+### 断言变化（新增 / 修改的 README 不变量）
+
+- **终端输出广播的每一帧都必须带 `team_id`**（**新增** `plugins/local_executor/README.md`
+  「终端会话」节 + `plugins/ssh_executor/README.md` 不变量 17）：执行器插件把 PTY 输出发到自建广播站时，
+  消息信封除 `mode_key` 外必须带该会话的 `team_id`（来源：委派信封 `team_id` → `scope.team_id` → 请求体）。
+  核心的投递闸门（`StationIsolation.checkMessageScope`）要求消息自证归属，缺了它**整帧被拒**——
+  站点只涨 `skipped_scope`、`board_seq` 不动，UI 一帧都收不到，表现为"终端能打开、标题有、屏幕永远空白、
+  敲键无反应"（2026-12-03 真机事故的直接原因）。插件不持有 agent/team 数据 ⇒ 建会话时没有 `team_id`
+  必须留痕告警、投递被拒按同因去重记一条（不静默、不刷屏）。
+- **ConPTY 会话关闭必须先关输出读句柄、再收读取 isolate**（**新增** `plugins/local_executor/README.md`
+  同节）：读 isolate 阻塞在原生 `ReadFile` 上，只有句柄被关掉才会返回；顺序反了（先
+  `Isolate.kill(immediate)`）会让 Dart VM 对一个跑在阻塞 FFI 上的 isolate 无限重试
+  （`Attempt:N waiting for isolate _ptyReadLoop to check in` 刷屏），主 isolate 被拖死 ⇒ 心跳丢失 ⇒
+  UI 建会话收到 **504**（2026-12-04 现场，卡了一夜、日志 6.9 万行）。收 isolate 用
+  `Isolate.beforeNextEvent`，关句柄后最多等 500ms。
+
 ## [1.0.36+1] — 2026-11-29
 
 ### 断言变化（新增 / 修改的 README 不变量）

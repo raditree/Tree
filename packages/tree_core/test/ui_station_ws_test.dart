@@ -202,6 +202,91 @@ plugins:
       return 0;
     }
 
+    test('终端输出站：信封缺 team_id 整帧被拒（UI 收不到），带上 team_id 才送达', () async {
+      // 现场（2026-12-03）：执行器插件发布终端帧时只带了 mode_key，核心的投递闸门
+      // （StationIsolation.checkMessageScope）按 fail-closed 整帧拒掉 ⇒ 终端能打开、
+      // 屏幕永远空白、敲键无反应。这条用例把「插件 → 核心广播站 → UI 订阅」这一段
+      // 整个钉住：真站、真 WS 桥、真 UI 订阅路径（三段各自的单测都没穿过这一段）。
+      const String stationId = 'plugin.local_executor.broadcast.terminal';
+      final String? error = bus.stations.register(
+        BroadcastStation(
+          id: stationId,
+          description: '本机终端输出（测试用）',
+          shared: true,
+        ),
+      );
+      expect(error, isNull, reason: error);
+
+      final _WsClient ws = await _connect(server);
+      sockets.add(ws);
+      ws.send(_hello('ui.alpha'));
+      // UI 的终端订阅是**通配 scope**（不按 team / mode 收窄）：只要消息自证得了
+      // 归属就必须收到——这正是「订阅侧空 = 不设条件」的口径。
+      ws.send(<String, dynamic>{
+        'type': WsInboundType.stationSubscribe,
+        'data': <String, dynamic>{
+          'station_id': stationId,
+          'scope': <String, dynamic>{},
+        },
+      });
+      await awaitSubscribed(ws, stationId);
+
+      final BroadcastStation station =
+          bus.stations.pointFor(stationId)! as BroadcastStation;
+      Map<String, dynamic> frameBytes() => <String, dynamic>{
+        'type': 'terminal_output',
+        'terminal_id': 'term_1',
+        'bytes': base64Encode(utf8.encode('hi')),
+      };
+
+      // ① 复现现场：插件只带 mode_key（没有 team_id）⇒ 整帧被拒，不进公告板
+      final StationPublishResult noTeam = await station.publish(
+        topic: 'terminal.term_1.output',
+        scope: StationScope.parse(<String, dynamic>{'mode_key': 'local'}),
+        payload: frameBytes(),
+        sourcePluginId: 'local_executor',
+      );
+      expect(noTeam.boardSeq, 0, reason: '被拒的帧不许进公告板');
+      expect(noTeam.deliveries, isEmpty);
+      expect(
+        noTeam.skipped.join(),
+        contains('team_id'),
+        reason: '拒绝原因必须点名 team_id（否则排障只能靠猜）',
+      );
+
+      // ② 修好之后：信封带上 team_id（UI 通配订阅照收），帧按期送达
+      final StationPublishResult withTeam = await station.publish(
+        topic: 'terminal.term_1.output',
+        scope: StationScope.parse(<String, dynamic>{
+          'mode_key': 'local',
+          'team_id': 'team-1',
+        }),
+        payload: frameBytes(),
+        sourcePluginId: 'local_executor',
+      );
+      expect(withTeam.boardSeq, 1);
+      expect(withTeam.skipped, isEmpty);
+      await ws.until(
+        (Map<String, dynamic> f) =>
+            f['type'] == WsOutboundType.stationDelivery &&
+            f['station_id'] == stationId &&
+            f['state'] == StationDeliveryState.data.wire,
+        reason: '终端输出帧应送达 UI 订阅',
+      );
+      final Map<String, dynamic> data = ws.frames.firstWhere(
+        (Map<String, dynamic> f) =>
+            f['type'] == WsOutboundType.stationDelivery &&
+            f['station_id'] == stationId &&
+            f['state'] == StationDeliveryState.data.wire,
+      );
+      expect(data['topic'], 'terminal.term_1.output');
+      final Map<String, dynamic> payload =
+          data['payload'] as Map<String, dynamic>;
+      expect(payload['type'], 'terminal_output');
+      expect(payload['terminal_id'], 'term_1');
+      expect(base64Decode(payload['bytes'] as String), utf8.encode('hi'));
+    });
+
     test('订阅广播站收到 data；topics 过滤；空 scope 通配', () async {
       final _WsClient ws = await _connect(server);
       sockets.add(ws);
