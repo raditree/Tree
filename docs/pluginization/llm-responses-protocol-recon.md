@@ -1,0 +1,108 @@
+# LLM 调用迁移到 Responses 协议（本期增量）
+
+> 目标：在**不改动现有 chat/completions 路径字节**的前提下，新增 `protocol: responses`
+> 端点支持；按 Responses 协议重排请求/流式事件/工具结果；Responses 失败时**自动回退
+> chat/completions**，并留下可排查日志。
+>
+> 范围：`tree.agent` 插件的 LLM 层（传输 / 编解码 / 会话 / 引擎）与模型池协议允许值；
+> UI 的协议选择随模型编辑器一并补齐。核心进程、协议包、产线插件不受影响。
+
+## 1. 切片
+
+| 切片 | 内容 | 门禁 |
+| --- | --- | --- |
+| R1 协议接线 | `protocol=responses` 常量与校验；传输按模型协议选择；目录探测放行 | `dart analyze` + `domain_settings_test` |
+| R2 编解码 | `ResponsesCodec`：`/responses` 端点、`input`/`tools`/`reasoning` 请求体、流式事件解码 | `responses_codec_test` |
+| R3 回退 | `FallbackLlmTransport`：Responses 未产出任何事件即失败 ⇒ 回退 chat，记日志；已产出则不回退 | `llm_fallback_transport_test` |
+| R4 工具媒体 | Responses 下工具结果图片写进 `function_call_output.output`（文本 + `input_image`/`input_file`），不再追加额外 user 消息 | `llm_session_test` / 引擎历史回放测试 |
+| R5 设置面 | 模型编辑器 chat 类型可选 `openai` / `responses`，编辑时只读 | UI 测试 / analyze |
+
+## 2. 协议映射（字段对照）
+
+### 2.1 端点
+
+- chat：`{base_url}/chat/completions`
+- responses：`{base_url}/responses`
+- 两者都遵守“`base_url` 已含该路径时不再重复拼”。
+
+### 2.2 请求体
+
+| 通用字段 | Responses 线形态 |
+| --- | --- |
+| `model` | `model`（同值） |
+| `messages` | `input: [...]`（见下） |
+| `tools` | `[{type:"function", name, description, parameters}]`（**扁平**，不套 `function`） |
+| `max_tokens` | `max_output_tokens` |
+| `reasoning_effort` | `reasoning: {effort: ...}` |
+| `temperature` | `temperature`（有值时） |
+| `stream` | `stream`（恒 `true`） |
+| `stream_options.include_usage` | 不需要；用量在 `response.completed/incomplete` 的 `response.usage` |
+
+`input` 逐条映射：
+
+- `system`：`{role:"system", content:"..."}`（保留原有顺序，不合并进 `instructions`）；
+- `user`：
+  - 无内容块：`{role:"user", content:"..."}`；
+  - 有内容块：`{role:"user", content:[{type:"input_text",text}, {type:"input_image",image_url,detail:"auto"}, {type:"input_file",file_id}]}`；
+- `assistant`：
+  - 正文非空 → `{role:"assistant", content:"..."}`；
+  - 每个 `tool_calls` → `{type:"function_call", call_id, name, arguments}`；
+  - `reasoning_content` **不回传**（Responses 用加密 reasoning item，普通回传会 400）；
+- `tool`：`{type:"function_call_output", call_id, output}`：
+  - 无媒体：`output` 为字符串；
+  - 有媒体：`output` 为数组 `[input_text?, input_image?, input_file?]`
+    （官方 schema 允许 `InputTextContent | InputImageContent | InputFileContent`）。
+
+### 2.3 流式事件
+
+| 事件 | 映射 |
+| --- | --- |
+| `response.output_text.delta` | `LlmTextDelta(delta)` |
+| `response.reasoning_summary_text.delta` / `response.reasoning_text.delta` | `LlmThinkingDelta(delta)`（只取先出现的一个通道，避免摘要与原文重复） |
+| `response.output_item.added`（`item.type=function_call`） | `LlmToolCallDelta(index=output_index, id=call_id, name)` |
+| `response.function_call_arguments.delta` | `LlmToolCallDelta(index=output_index, argumentsDelta=delta)` |
+| `response.function_call_arguments.done` / `output_item.done`（function_call） | 仅在**没有收到过 delta** 时补发完整 arguments；补 id/name |
+| `response.completed` / `response.incomplete` | `response.usage` → `LlmUsageEvent`；`incomplete_details.reason=max_output_tokens` ⇒ `LlmFinishEvent('length')`；有 function_call ⇒ `'tool_calls'`；否则 `'stop'` |
+| `response.failed` | `LlmFailureEvent`（`error.message`；5xx/无状态码可重试） |
+| `error` / 顶层 `error` 对象 | `LlmFailureEvent(retryable:false)` |
+
+工具调用 id 用 `call_id`（不是 item `id`），回填 `function_call_output.call_id` 必须原样带回。
+
+## 3. 工具结果的图像 / 视频
+
+- 现有 chat 路径：工具结果只能是文本，图片由会话/引擎在**整批工具结果之后**追加一条
+  `user` 消息（`image_url` 内容块）。
+- Responses 路径：`function_call_output.output` 直接支持内容数组，因此把工具读到的图像
+  挂到**该次调用自己的**结果项上：
+  - 会话在途：`ToolOutcome.images` 解析为内容块后写进 `LlmMessage.toolResult.contentParts`，
+    不再追加 user 消息；
+  - 历史回放：`ref.toolResultImages` 同样挂到对应 tool 结果项；
+  - 文件类/视频类二进制通过 `input_file`（`file_id`）表达，与图像共用同一条输出数组。
+- 是否挂媒体仍以 `if_vision`（`vision != null`）为闸门：模型没声明视觉能力时只发文本说明，
+  避免整轮 400。
+
+## 4. 失败回退
+
+`FallbackLlmTransport(primary=responses, fallback=chat)`：
+
+1. Responses 传输**关闭内部重试**（`retryBackoff = []`），任何失败快速交回；
+2. 只有**尚未向上层产出任何事件**且**不是用户取消**的失败才回退；
+3. 回退前记一行日志：`responses 端点失败，回退 chat/completions：<原因>`；
+4. 已产出增量后失败**不回退**（重放会与已渲染正文并列），如实报错；
+5. 回退后的 chat 请求沿用同一份 `LlmRequest`（同一模型、同一上下文、同一工具表），
+   传输层内部重试 / 心跳 / 取消语义与现有实现完全一致；
+6. 若 chat 也失败，把 chat 的失败原样交给上层。
+
+## 5. 兼容与不变量
+
+- 旧模型（`protocol=openai`）走原 `HttpSseTransport` + `OpenAiCodec`，请求字节不变；
+- Responses 只在模型显式配置 `protocol: responses` 时启用；
+- 中转站三处改写（`llm.request` / `llm.pre` / `llm.repair`）仍基于 `LlmRequest`，
+  协议差异只在最外层 codec 发生；
+- token 估算 / 上下文裁剪 / 用量口径不变（Responses usage 归一到同一 `LlmUsage`）。
+
+## 6. 不做
+
+- 不使用 `previous_response_id`（仍每轮发完整上下文，保持现有压缩/缓存语义）；
+- 不回传 reasoning item / 加密思考；
+- 不新增 UI 之外的协议选择入口，不改核心路由。
