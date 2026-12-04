@@ -380,7 +380,12 @@ void main() {
         'role': 'exe',
       });
       expect(bus.activeBranding?.pluginId, 'ui.default');
-      expect(bus.activeBranding?.icon, icon.path);
+      // Windows 临时目录可能是 8.3 短名（RUNNER~1），申报侧会解析成规范长名；
+      // 比较规范路径而不是原始字符串。
+      expect(
+        bus.activeBranding?.icon,
+        icon.resolveSymbolicLinksSync(),
+      );
       expect(busLogs.where((String l) => l.contains('品牌申报被拒')), isEmpty);
     });
 
