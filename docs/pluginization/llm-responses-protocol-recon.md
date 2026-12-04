@@ -101,7 +101,35 @@
   协议差异只在最外层 codec 发生；
 - token 估算 / 上下文裁剪 / 用量口径不变（Responses usage 归一到同一 `LlmUsage`）。
 
-## 6. 不做
+## 6. 推理段（reasoning item）
+
+- 请求：模型 `thinking` 开启时（`LlmRequest.includeReasoning`）带
+  `include: ["reasoning.encrypted_content"]` 与 `reasoning.summary = "auto"`；
+- 解码：`response.output_item.done` 里 `item.type == "reasoning"`（或 completed 的
+  output 兜底）产出 `LlmReasoningItem`，只收带 `encrypted_content` / `content` 的完整项；
+- 落库：`AgentReasoningItem` → `ConversationService` 攒到本轮第一条落库消息
+  （`CoreMessage.reasoning_items`）；没有可见摘要时也落库，但不发 `msg_start/end`；
+- 回放：引擎把本轮所有消息上的推理项收齐，挂到 `LlmMessage.reasoningItems`；
+  Responses codec 按 `reasoning` item 原样插到 assistant / `function_call` 之前；
+  chat 的 `toWire` 忽略它们（chat 仍回传 `reasoning_content` 正文）。
+
+## 7. MCP 工具返回图像 / 音频
+
+MCP `tools/call` 的 `content` 是类型数组。完整链路：
+
+1. `McpProtocolClient.callTool`：`text` 进正文；`image` / `audio` 保留为
+   `{type, mime, base64}`；`resource_link` / `resource` 转可读描述，嵌入图像资源
+   也进媒体；base64 不再拼成正文；
+2. `mcp` 插件：用 `toolResult(text, media: …)` 返回（`content` 文本 + `media` 数组）；
+3. 核心 `PluginHost.callTool`：同时识别 `content` 里的 image/audio 与顶层 `media`，
+   归一成 `PluginCallResult.media`，经 `plugin.toolCall` 的 payload 透传；
+4. `StationToolRunner._contributedTool`：图像映射成 `ToolOutcome.images`，超过内联
+   上限或非图像媒体退化为一句说明；之后由会话按协议出站（Responses 走
+   `function_call_output.output`，chat 走批后 user 图像消息）。
+
+已知限制：`resources/read` 的 `blob` 目前仍按文本处理（工具返回的图像已完整支持）。
+
+## 8. 不做
 
 - 不使用 `previous_response_id`（仍每轮发完整上下文，保持现有压缩/缓存语义）；
 - 不回传 reasoning item / 加密思考；

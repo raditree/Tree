@@ -335,12 +335,24 @@ class PluginHost {
         },
       );
       final List<String> parts = <String>[];
+      final List<Map<String, dynamic>> media = <Map<String, dynamic>>[];
       final Object? content = result['content'];
       if (content is List<dynamic>) {
         for (final dynamic item in content) {
           if (item is Map<dynamic, dynamic>) {
-            if (item['type'] == 'text') {
+            final String type = (item['type'] ?? '').toString();
+            if (type == 'text') {
               parts.add('${item['text'] ?? ''}');
+            } else if (type == 'image' || type == 'audio') {
+              final String data = (item['data'] ?? '').toString();
+              if (data.isNotEmpty) {
+                media.add(<String, dynamic>{
+                  'type': type,
+                  'mime': (item['mimeType'] ?? '').toString(),
+                  'base64': data,
+                });
+                parts.add('（$type 内容，base64 已随工具结果传到宿主）');
+              }
             } else {
               parts.add(jsonEncode(item));
             }
@@ -351,10 +363,27 @@ class PluginHost {
       } else if (result['text'] != null) {
         parts.add('${result['text']}');
       }
+      // 插件协议加法：`media` 数组（MCP / 其他插件可直接给结构化媒体）。
+      final Object? rawMedia = result['media'];
+      if (rawMedia is List) {
+        for (final Object? item in rawMedia) {
+          if (item is! Map) continue;
+          final String type = (item['type'] ?? 'image').toString();
+          final String base64 = (item['base64'] ?? item['data'] ?? '').toString();
+          if (base64.isEmpty) continue;
+          media.add(<String, dynamic>{
+            'type': type,
+            'mime': (item['mime'] ?? item['mimeType'] ?? '').toString(),
+            'base64': base64,
+            if (item['name'] != null) 'name': item['name'].toString(),
+          });
+        }
+      }
       return PluginCallResult(
         text: parts.join('\n'),
         isError: result['isError'] == true,
         raw: result,
+        media: media,
       );
     } catch (error) {
       return PluginCallResult(text: '插件工具调用失败：$error', isError: true);
@@ -1035,11 +1064,18 @@ class PluginCallResult {
     required this.text,
     this.isError = false,
     this.raw = const <String, dynamic>{},
+    this.media = const <Map<String, dynamic>>[],
   });
 
   final String text;
   final bool isError;
   final Map<String, dynamic> raw;
+
+  /// 结构化媒体：`{type: image|audio, mime, base64}`。
+  ///
+  /// 由插件 `tools/call` 回包的 `media` 或 `content` 里的 image/audio 项归一而来；
+  /// 会话层的工具执行器会把它映射成 `ToolOutcome.images`。
+  final List<Map<String, dynamic>> media;
 }
 
 /// 插件工具命名空间：`plugin__<插件id>__<工具名>`（与 MCP 的 `mcp__` 区分）。

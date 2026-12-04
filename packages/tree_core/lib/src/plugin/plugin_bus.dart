@@ -3445,6 +3445,7 @@ class PluginBus {
               'tool': tool,
               'result': result.text,
               'is_error': result.isError,
+              if (result.media.isNotEmpty) 'media': result.media,
               'raw': result.raw,
             },
           };
