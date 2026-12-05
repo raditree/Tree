@@ -68,18 +68,26 @@
 
 工具调用 id 用 `call_id`（不是 item `id`），回填 `function_call_output.call_id` 必须原样带回。
 
-## 3. 工具结果的图像 / 视频
+## 3. 工具结果的图像 / 音频 / 视频
 
 - 现有 chat 路径：工具结果只能是文本，图片由会话/引擎在**整批工具结果之后**追加一条
-  `user` 消息（`image_url` 内容块）。
-- Responses 路径：`function_call_output.output` 直接支持内容数组，因此把工具读到的图像
+  `user` 消息（`image_url` 内容块）。chat 没有稳定的音频 / 视频内容块，因此**不发送**，
+  只给模型一句可核对的说明（不盲目发 `file` 块）。
+- Responses 路径：`function_call_output.output` 直接支持内容数组，因此把工具读到的媒体
   挂到**该次调用自己的**结果项上：
   - 会话在途：`ToolOutcome.images` 解析为内容块后写进 `LlmMessage.toolResult.contentParts`，
     不再追加 user 消息；
   - 历史回放：`ref.toolResultImages` 同样挂到对应 tool 结果项；
-  - 文件类/视频类二进制通过 `input_file`（`file_id`）表达，与图像共用同一条输出数组。
-- 是否挂媒体仍以 `if_vision`（`vision != null`）为闸门：模型没声明视觉能力时只发文本说明，
-  避免整轮 400。
+  - 音频 / 视频：`ToolOutcome.media`（只记 `path/mime/kind/size`，**不揣字节**）在出站时
+    由 `WorkspaceMediaFileResolver` 从工作空间现读、上传拿 `file_id`，再以
+    `input_file` 挂进结果项；落库只留元数据（`CoreMessage.toolResultMedia`），
+    几十 MB 的字节不进会话库。
+- 闸门：
+  - 图像仍以 `if_vision`（`vision != null`）为准；
+  - 音频 / 视频分别以 `if_audio` / `if_video` 为准，且解析器已接线；任一不满足就
+    **连字节都不读**，批后补一句「没能作为媒体送进本模型」的可核对说明。
+- 媒体**没有内联回退**：拿不到 `file_id`（端点无 Files API / 超限 / 网络错）就如实说明，
+  绝不用 base64 撑爆请求体（与图像的内联回退不同）。
 
 ## 4. 失败回退
 
@@ -99,6 +107,8 @@
 - Responses 只在模型显式配置 `protocol: responses` 时启用；
 - 中转站三处改写（`llm.request` / `llm.pre` / `llm.repair`）仍基于 `LlmRequest`，
   协议差异只在最外层 codec 发生；
+- `previous_response_id` 增量（§9）**默认关闭**，只有模型显式 `if_response_chain: true`
+  才启用；`LlmRequest.messages` 永远保留全量，chat 回退 / 插件改写 / 压缩估算不受影响；
 - token 估算 / 上下文裁剪 / 用量口径不变（Responses usage 归一到同一 `LlmUsage`）。
 
 ## 6. 推理段（reasoning item）
@@ -131,6 +141,38 @@ MCP `tools/call` 的 `content` 是类型数组。完整链路：
 
 ## 8. 不做
 
-- 不使用 `previous_response_id`（仍每轮发完整上下文，保持现有压缩/缓存语义）；
-- 不回传 reasoning item / 加密思考；
+- 不做 WebSocket 模式的 Responses 传输（仍是 HTTP POST + SSE；WS 只用于插件↔核心控制面）；
 - 不新增 UI 之外的协议选择入口，不改核心路由。
+
+## 9. 增量上下文（`previous_response_id`，默认关闭）
+
+模型配置 `if_response_chain: true` 且 `protocol: responses` 时启用。
+
+**核心不变量**：链的 `responseId` 对应的服务端上下文，必须等于本地前
+`coveredCount` 条消息。因此：
+
+- `LlmRequest.messages` **永远存全量**，另带 `previousResponseId` + `inputStart`；
+  Responses codec 只发 `messages.sublist(inputStart)`，chat codec 仍发全量
+  （回退 chat 不会丢历史）；
+- 每次请求前对本地前 `coveredCount` 条做内容指纹（`chainFingerprint`）；
+  压缩 / handover / 历史修复 / 换模型 / 换端点都会让指纹失配 ⇒ 自动发全量并清链；
+- 插件整体接管、请求改写、中转站 `pre/repair` 改写后，本跳也退回全量（不再推进链）。
+
+**推进时机**：每条成功响应带 `response.id`（`LlmFinishEvent.responseId`）。
+工具调用轮在 assistant 消息加入 `inFlight` 后推进；最终正文轮把最终 assistant
+消息也算进覆盖范围——下一轮用户提问因此只发新增的那条。
+
+**错误码与处理**（来源：OpenAI / Azure / Kindo 的 Responses 错误文档）：
+
+| 错误 | 典型形状 | 处理 |
+| --- | --- | --- |
+| `previous_response_not_found` | 400/404，`param: previous_response_id`，`Previous response with id 'resp_…' not found.` | 清链 → **同轮退回全量重发一次**（不能原样重试）；成功后续新链 |
+| `unsupported_parameter` / `unknown parameter` 指向 `previous_response_id` | 400 | `ResponseChain.disable()`：本进程内不再尝试增量，后续全量 |
+| `response_not_found` / 响应被 prune / TTL 过期 | 404 | 同 `previous_response_not_found` |
+| `context_length_exceeded` | 400 | 走既有压缩重试；链已清空，压缩后全量 |
+| 4xx / 5xx 导致本轮失败 | 任意 | 清链（Azure 明确会在失败后驱逐缓存的 previous response） |
+| 取消 / 流中断 | — | 清链（没有可信的收尾 id） |
+| 回退 chat 成功 | 无 `response.id` | 清链（chat 没有可引用的 Responses id） |
+
+限制：端点必须持久化 Responses（OpenAI 默认 `store=true`）；不持久化的端点会
+每轮返回 `previous_response_not_found`，第一次失败后即按上表退回全量/停用。

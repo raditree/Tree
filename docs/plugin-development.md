@@ -730,7 +730,10 @@ for line in sys.stdin:                          # 读循环：只读，不干活
 
 - 规则：
   - `type` 目前只认 `image`；`mime` 必须是 `image/*`；`base64` **不带**
-    `data:image/png;base64,` 前缀。
+    `data:image/png;base64,` 前缀。音频 / 视频不走这条内联通道（字节会随结果直传，
+    几十 MB 会把请求体撑爆）：模型读工作空间里的媒体文件时，`read` 只把
+    `path/mime/kind` 交给引擎，由引擎按模型的 `if_audio` / `if_video` 现读现传
+    `file_id`。插件回包里的 audio/video 目前会退化成一句文字说明。
   - 单张 base64 超过 **4 MiB** 或非图像媒体不会中断工具：会退化成一句可读说明，
     模型仍能看到文本结果。
   - 图像会随工具结果落库并在后续轮次回放：Responses 走
