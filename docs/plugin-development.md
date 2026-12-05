@@ -88,7 +88,7 @@ for line in sys.stdin:                          # 读循环：只读，不干活
 |---|---|---|---|
 | `hello` | 进程起好后第一件事 | `{core_version, plugin_id, scope, config, resume_dump_id?}` | `{ok: true}`（其余字段忽略）。`resume_dump_id` 只在**热重启后的新一世**才出现，没快照时根本不递这个键（旧插件不受影响） |
 | `tools/list` | 握手后（工具表刷新点也会再来） | `{}` | `{tools: [见 §6]}` |
-| `tools/call` | 模型要调你的工具 | `{name, arguments, scope?}`——`scope` 是**本次调用的四元组** `{team_id, agent_id, session_id, mode_key?}`（与 station/request 的 scope 同源；agent 与 session 都为空时核心**不带这一键**） | `{text?, content?, isError?}`（见 §6.3） |
+| `tools/call` | 模型要调你的工具 | `{name, arguments, scope?}`——`scope` 是**本次调用的四元组** `{team_id, agent_id, session_id, mode_key?}`（与 station/request 的 scope 同源；agent 与 session 都为空时核心**不带这一键**） | `{text?, content?, media?, isError?}`（见 §6.3） |
 | `ping` | 每 `heartbeat_interval`（默认 10s） | `{}` | 任意合法响应（核心只看"这一拍回了没"） |
 | `station/request` | 你订阅的点位被触发 | `{request_id, station_id, kind, scope, payload, meta, schema?}` | `{reply: {payload: …}}`（见 §5） |
 | `station/cancel` | **通知**（无 id）：你接管的 LLM 流该收了 | `{request_id, reason?}` | 不需要应答 |
@@ -716,6 +716,28 @@ for line in sys.stdin:                          # 读循环：只读，不干活
 
 - `text`（或 `content`）是给模型看的文本；`isError:true` 表示这次工具失败（`text` 里写
   可读原因，模型会看到并可能自行纠正）。
+- `media`（可选，**协议加法**）是结构化媒体，目前直传图像：
+
+```jsonc
+{"jsonrpc":"2.0","id":9,"result":{
+  "text":"图表已生成：chart.png",
+  "media":[
+    {"type":"image","mime":"image/png","base64":"iVBORw0KGgo...","name":"chart.png"}
+  ],
+  "isError":false
+}}
+```
+
+- 规则：
+  - `type` 目前只认 `image`；`mime` 必须是 `image/*`；`base64` **不带**
+    `data:image/png;base64,` 前缀。
+  - 单张 base64 超过 **4 MiB** 或非图像媒体不会中断工具：会退化成一句可读说明，
+    模型仍能看到文本结果。
+  - 图像会随工具结果落库并在后续轮次回放：Responses 走
+    `function_call_output.output` 直传，chat 走工具批后的 user 图像消息。
+  - 模型是否真的"看见"图取决于模型视觉能力；不支持视觉的模型只会收到文字说明。
+  - 旧字段与旧插件完全兼容：只回 `text` / `content` / `isError` 的插件行为不变。
+  - Dart 骨架用 `toolResult(text, media: [...])`；`toolText(text)` 等价于不带 `media`。
 - 命名空间：注册进模型工具表后，模型看到的名字是 `plugin__{插件id}__{工具名}`。
 - **`tool.call` 让插件反向执行工具**：`{"command":"tool.call","arguments":{"tool":"read",
   "arguments":{"path":"a.txt"}}}`；工具名可用模型可见名（含 `plugin__` / `mcp__`）。
