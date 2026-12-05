@@ -1,0 +1,13 @@
+- [x] `_epoch` 以 `agentId|sessionId` 为键，停止 A 会话不改变 B 会话的代次
+- [x] `ConversationService.cancelSession(agentId, sessionId)` 只取消该会话内本 agent 与临时员工（含下级）的在途令牌
+- [x] `cancelSession` 后该会话排队 task 标 `cancelled`，兄弟会话排队 task 不受影响
+- [x] 待答提问按「会话 + 该会话内临时员工 id」取消；兄弟会话提问保持待答
+- [x] `_drainMessages` 收尾按 `isSessionRunning` 判定空闲，兄弟会话在跑不阻止本会话变空闲
+- [x] `handleStop` 使用 `session_id`
+- [x] `POST /api/agents/{id}/cancel` 携带 `session_id` 时只停该会话；`sub_…` 收件人可停止且不返回 404
+- [x] 会话级停止不级联团队成员；无 `session_id` 的 agent 级停止仍级联团队
+- [x] 手动压缩只在同会话有在途轮次时回 `agent_working`
+- [x] `ApiService.cancelAgent` 把 `session_id` 放进请求体，`_handleStop` 传当前会话
+- [x] 提问卡片只接受「当前 agent + 当前会话」的帧，且并行会话的提问不会因 `_asking` 单闸被丢弃
+- [x] `tool_runs` 列表/关闭对本 agent 与临时员工按会话隔离，跨会话关闭被明确拒绝
+- [x] `dart analyze`、`dart test`（tree.agent）、`flutter analyze`、`flutter test`（tree.ui.default）通过且无新增告警
