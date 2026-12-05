@@ -209,7 +209,7 @@ void main() {
     );
   });
 
-  test('委派契约：coreOwned 35 / delegated 92 / pendingHandoffRoutes 0', () {
+  test('委派契约：coreOwned 35 / delegated 93 / pendingHandoffRoutes 0', () {
     expect(
       ApiPaths.coreOwned.length,
       35,
@@ -217,19 +217,21 @@ void main() {
     );
     expect(
       ApiPaths.delegated.length,
-      92,
+      93,
       reason:
-          '插件面 92 条（git 3 已删除；消息详情端点 +1；Provider 池 +7；'
+          '插件面 93 条（git 3 已删除，2026-12-05 只接回 git-status 一条；'
+          '消息详情端点 +1；Provider 池 +7；'
           '折叠单元/组员 +2；自动命名设置 +2；生产线 §10.2 +17，含旧产线迁移；'
           '分级记忆 AGENT-MEM +9）',
     );
     expect(ApiPaths.pendingHandoffRoutes, isEmpty, reason: 'A5 已清空迁移债台账');
-    expect(ApiPaths.contractRoutes.length, 127);
+    expect(ApiPaths.contractRoutes.length, 128);
     expect(
       ApiPaths.kept.length,
-      98,
+      99,
       reason:
-          'git 3 已删；UI 多窗口 +2；终端 REST +2；本地安装 +1；消息详情 +1；'
+          'git 3 已删（只接回 git-status 一条路径）；UI 多窗口 +2；终端 REST +2；'
+          '本地安装 +1；消息详情 +1；'
           '折叠单元/组员 +2；自动命名设置 +1；发布源设置 +2；'
           '插件设置 REST +3（K 系列，非 delegated）；生产线 REST +12 条路径'
           '（17 条方法路由）；Provider 池 +4 条路径；'

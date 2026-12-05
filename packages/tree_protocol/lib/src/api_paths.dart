@@ -169,6 +169,13 @@ abstract final class ApiPaths {
   /// 这里单独给一个常量名是因为前端调用点要能一眼看出"这是删除"。
   static const String fileDelete = files;
 
+  /// Git 工作区状态（GET）：{is_repo, entries: [{path, status}], truncated}。
+  ///
+  /// 2026-10-25 三条 git 路由按用户决定删除；2026-12-05 只把这一条**接回**
+  /// （文件面板的状态着色）。历史 `git/log` 与分支 `git/branches` 仍是下线状态，
+  /// 不在本契约里。
+  static const String fileGitStatus = '/api/files/{workspaceId}/git-status';
+
   // ── 设置 / 插件 / MCP ─────────────────────────────────────────────────
   static const String settingsFrameRate = '/api/settings/frame-rate';
   static const String settingsTokenRate = '/api/settings/token-rate';
@@ -516,12 +523,14 @@ abstract final class ApiPaths {
   /// 若将来需要登记「无承接方的插件面」，另建语义明确的集合，不要复用本名。
   static const Set<String> pendingHandoffRoutes = <String>{};
 
-  /// **契约中归插件的全部方法路由：92 条。**
+  /// **契约中归插件的全部方法路由：93 条。**
   ///
   /// agent 46（37 存量 + 2 新增上行改委派 + 1 消息详情 + 7 Provider 池 +
   /// **2 折叠单元/组员**）+ 设置 2（自动命名）+ spec 2
-  /// + mcp 3 + files 13 + 生产线 17（§10.2 读 8 / 写 8 / **旧产线迁移 1**）。
-  /// **git 3 已按用户决定删除**（2026-10-25）。L-28 起它不是运行期白名单：
+  /// + mcp 3 + files 14 + 生产线 17（§10.2 读 8 / 写 8 / **旧产线迁移 1**）。
+  /// 另有分级记忆 AGENT-MEM 9 条（见下方集合内注释）。
+  /// **git 3 已按用户决定删除**（2026-10-25）；2026-12-05 只接回 `git-status`
+  /// 一条（文件面板着色，files 13 → 14）。L-28 起它不是运行期白名单：
   /// 放行由 [delegationPatternError] 的命名空间规则 + 归属表冲突检测决定；
   /// 本集合只用于契约自检与 G-1 对照。
   static const Set<String> delegated = <String>{
@@ -620,12 +629,13 @@ abstract final class ApiPaths {
     'GET $productionArtifacts',
     'GET $productionAudit',
     'POST $productionMigrate',
-    // files（13）
+    // files（14）
     'GET $files',
     'DELETE $fileDelete',
     'GET $fileContent',
     'PUT $fileContent',
     'GET $filePdfInfo',
+    'GET $fileGitStatus',
     'POST $fileUploadInit',
     'POST $fileUploadChunk',
     'POST $fileUploadComplete',
@@ -636,7 +646,7 @@ abstract final class ApiPaths {
     'POST $fileRename',
   };
 
-  /// 契约全集（114 = [coreOwned] 35 + [delegated] 79）。
+  /// 契约全集（128 = [coreOwned] 35 + [delegated] 93）。
   static final Set<String> contractRoutes = <String>{
     ...coreOwned,
     ...delegated,
@@ -748,6 +758,7 @@ abstract final class ApiPaths {
     fileDownloadFolder,
     fileMkdir,
     fileRename,
+    fileGitStatus,
     // fileDelete 是 [files] 的**别名**（同一条路径，REST 按方法区分）：kept 是**路径集合**，
     // 重复列同一个字符串会让 const Set 在编译期报错，因此这里只列 files 一次。
     settingsFrameRate,
