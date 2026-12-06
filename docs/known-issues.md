@@ -3609,6 +3609,26 @@ seed 只在 `.self/system_prompt.md` **缺失或重置**时落盘。已落盘的
 3. 错误文案改成可执行动作（"执行器已换代，正在自动重登记" / 给 agent 一个可达的
    `local.lease.register` 工具），别再让人猜。
 
+### 真根因与修复（2026-12-06 定位）
+
+上面三条是"谁该负责"的推演；真正的断点在**执行器插件的失败回包把码抹掉了**（契约 §4.3 环 2 实现错）：
+
+- `plugins/local_executor/local_executor_plugin.dart` 的 `handleRequest` catch 里写死 `'code': 'unknown'`，
+  而执行器抛的 `ExecutorError` 是带码的（`executor.dart:248` `code: kLeaseUnknownCode`）；
+- `tree.agent` 的重试判据是**结构化码**（`agent_runtime.dart:2181` `code == 'lease_unknown'`），
+  于是**重登记从来不发生**；码又非空，核心也不会记"失败回包没有可用的 code"，全程静默；
+- 测试盲区：执行器自检只验对象层 `ExecutorError.code`，**没有一条走 station 回包**这条线，
+  所以对象层全绿而线上判定全废。
+
+修复：catch 改 `error is ExecutorError ? error.code : 'unknown'`；自检补两条**线上**用例（回包 `code`
+必须是 `lease_unknown`，且同时带可读原因）。
+
+验收：热重启 `local_executor` 到第 4 代（租约表随之清空）后，**第一条** `terminal` 命令直接成功——
+修复前这个场景必挂，且只能靠重启 `tree.agent` 自救。
+
+连带收益：本机侧所有按码分支恢复（`lease_denied` / `file_not_found` / `invalid_arguments` 不再被压成
+`unknown`，`plugins/files/lib/src/remote_files.dart:147` 那条判据重新有效）。
+
 ---
 
 ## #67 `.self` 路径别名删掉之后的三处遗留：老目录没搬、hook 日志仍在工作空间级、内置规范零播种
@@ -3816,3 +3836,62 @@ hooks 日志就写在那里）。修复方向：`AgentRuntime` 起来时按"工�
 
 「按超时 kill 一个卡在 FFI 里的 isolate」不是兜底，是**制造死锁**：先让阻塞调用返回（关句柄），再谈收尾；
 `Isolate.immediate` 只适用于跑 Dart 代码的 isolate。
+
+---
+
+## #71 执行器把未捕获异步异常当致命伤：一次 `StreamSink is bound to a stream` 打死 `local_executor`，并行的 agent 一起失去文件/终端工具
+
+**状态**：已修（2026-12-06，护栏 + 收尾加固 + 码透传，见下方「修复」）。
+**影响**：`local_executor` 进程直接退出 ⇒ 核心判 stopped 再拉起 ⇒ **租约表清空** ⇒ 叠加 #66 之后，
+所有 agent 的文件与终端工具同时失效，且只能重启上层插件自救。
+
+### 现象（4 次现场，同一栈）
+
+`%APPDATA%\Tree\logs\plugins\local_executor.log`：12-05 13:27:51 / 23:08:18 / 23:18:15、12-06 15:20:06
+
+```
+Unhandled exception:
+Bad state: StreamSink is bound to a stream
+#0 _StreamSinkImpl._controller (dart:io/io_sink.dart:235)
+#1 _StreamSinkImpl.add (dart:io/io_sink.dart:155)
+#2 _RootZone.runUnaryGuarded → #7 _StreamController.add → #8 _Socket._onData
+```
+
+用户侧观察：**多 agent 并行、改完代码在跑测试/构建**时最常出现；长命令输出重定向到文件的几轮没崩，
+直接打屏的几轮都崩。
+
+### 机制
+
+1. SDK 语义：`IOSink.flush()` 会把 sink 标成 `_isBound = true`，直到挂起数据全部 dispatch 完才复位
+   （`dart-sdk/lib/io/io_sink.dart:185-196`）；这期间任何 `add` 都抛这个 bad state。执行器里能置 bound 的
+   只有两处 `flush`——`_HookTask.closeSink()` 与 `main()` 的 `stdout.flush()`，**没有任何 `addStream`**。
+2. `local.exec.command` 只要带 `timeout_seconds`（agent 的 terminal 工具几乎总带）就**全部走 `_startHook`**
+   （`executor.dart:768-771`）：日志 sink + `process.stdout.listen(sink.add)` + 退出后 flush —— 正是崩溃点。
+3. 异常发生在**订阅回调里**，`closeSink` 的 try/catch 抓不到 ⇒ 未捕获异步异常 ⇒ 进程退出。
+4. 并行把触发面放大：同时有多路 hook 在收尾 / 被 kill，flush 窗口叠加。
+
+**诚实标注**：机制已用最小复现证实（写入进行中调用 flush 必现同样 20 帧栈）；但生产上那一次 `add` 的
+**具体时序未能一比一复现**——实测 `process.exitCode` 通常在 stdout/stderr 关闭之后完成（普通大输出与
+"孙进程持管道"两种都如此），所以"退出即 flush"只在特定竞态下才响。
+
+### 修复
+
+- **收尾加固**：`_HookTask` 保存两路订阅，`closeSink` 先等两路 `onDone`（10s 上限，等不到就跳过 flush 直接
+  close）；日志写入改走 `appendLog`（`sink.add` 包 try/catch，只留一行痕）——把 bound 崩溃在这条路径上
+  变成不可能；
+- **护栏**：入口 `main` 套 `runZonedGuarded`，未捕获异步异常**只记一行带栈诊断、进程继续服务**：
+  一个写日志的边角竞态不该把全机工具链打掉；
+- 码透传见 #66（换代后自动重登记）。
+
+### 验证
+
+- `dart analyze` 0 issue；`local_executor --selftest` **52 通过 / 0 失败**（含新增 2 条线上码用例）；
+- 装机后热重启到第 4 代（租约表清空），第一条 terminal 命令直接成功（#66 的自愈验收）；
+- 护栏不改正常路径：停机/重启仍按 shutdown 正常退出。
+
+### 遗留
+
+- bound 的**确切**触发时序仍无现场直证。下次命中时日志会留
+  `[local_executor] 未捕获异常（已吞下，插件继续运行）` + 完整栈，可据此定位到具体 sink；
+- 重启窗口里 `local.exec.command` 会短暂报「不在执行站命令白名单内（挂载位置复核）」（15:20:29 现场），
+  属另一条链，待另立条目。
