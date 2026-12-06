@@ -19,6 +19,18 @@
 
 ### 断言变化（新增 / 修改的 README 不变量）
 
+- **左栏会话列表靠底色分行、行左侧是 pin 键**（**修改** `plugins/tree.ui.default/lib/README.md` 不变量 36，
+  `session_list_panel_test` 钉住）：条目之间**不画 `Divider`**，当前会话铺 `primaryContainer`@0.40、
+  悬停 @0.18，**文字一律不变色不加粗**——"我在哪一行 / 鼠标在哪一行"只由这两档底色表达；行高固定
+  （内容最小 26）所以左侧图钉出没时只有标题右移、行不抖。未置顶只在悬停时插入空心 `push_pin_outlined`，
+  已置顶常驻实心 `push_pin`，点一下即置顶 / 取消置顶（置顶按 agent 分键、排到列表最前）。
+- **时间线两根结构线各有一档线宽，真源在设置页，且粗细只动线不动字**（**新增**
+  `plugins/tree.ui.default/lib/README.md` 不变量 39，`timeline_rail_test` / `settings_rail_width_test` 钉住）：
+  连接轨（`TimelineSpine`）读 `RailStyleService.spineWidth`、存旧键 `ui_rail_width`、出厂 **1.5**；
+  分级线（`TimelineIndent`）读 `indentWidth`、存 `ui_rail_indent_width`、出厂 **1.0**（离正文更近又是一整块
+  区域的左边框，同宽显得更粗）。两值都夹在 1~3、归 0.5 步进，各读各的键（老版本只存过一个宽度时它归连接轨），
+  **改一根不动另一根**；设置页「外观 → 时间线连接线」给两个滑杆 + `Npx` 读数，预览用中栏真组件。
+  `TimelineIndent.contentLeft` 由 padding 反扣，内容左缘恒在 21px ⇒ 线加粗不改变正文折行点。
 - **终端输出广播的每一帧都必须带 `team_id`**（**新增** `plugins/local_executor/README.md`
   「终端会话」节 + `plugins/ssh_executor/README.md` 不变量 17）：执行器插件把 PTY 输出发到自建广播站时，
   消息信封除 `mode_key` 外必须带该会话的 `team_id`（来源：委派信封 `team_id` → `scope.team_id` → 请求体）。
