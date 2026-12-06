@@ -2400,6 +2400,10 @@ class PluginBus {
           }
         }
         _abandonBuffered(pluginId, '$why ⇒ 这些请求不再等待，各自的调用点按既有 fail-open 兜底');
+        // 热重启期间刻意保留的执行站挂载在这里补摘：新一代没能起来（stopped/failed）时，
+        // 留着它就是一条永远指向"未运行"的挂载；而真正卸载 / 换文件时它还会压住核心实现。
+        // 幂等（同 mountId 重复摘不会报错），所以崩溃路径多走一次也无害。
+        _releasePluginExecutors(pluginId);
         break;
       case PluginLifecycleState.booting:
       case PluginLifecycleState.restarting:
@@ -2742,7 +2746,7 @@ class PluginBus {
             : '快照已入池（$waited）';
       }
     }
-    await _disconnect(pluginId);
+    await _disconnect(pluginId, keepExecutorMounts: true);
     await _startOne(pluginConfig, resumeDumpId: dumpId);
     await refreshToolDefinitions();
     final bool ok = _hasInstance(pluginId);
@@ -3254,30 +3258,42 @@ class PluginBus {
     String pluginId,
     StationCommandContext context,
   ) async {
-    final PluginHost? host = _hosts[pluginId];
+    final StationRequest request = StationRequest(
+      requestId:
+          'exec-${DateTime.now().microsecondsSinceEpoch}-${context.command}',
+      stationId: context.stationId,
+      kind: StationKind.execute,
+      scope: context.scope,
+      payload: <String, dynamic>{
+        'command': context.command,
+        'arguments': context.arguments,
+      },
+      meta: <String, dynamic>{
+        'source_plugin_id': context.sourcePluginId,
+        'data_dir': dataDir,
+      },
+    );
+    PluginHost? host = _hosts[pluginId];
+    if (host == null || host.isClosed) {
+      // **换代窗口里的执行站命令不当场失败**——与插件工具那条判据逐字对齐
+      // （见 `_callPluginTool` 的注释）：等它跃出「暂时不可用」那一段再投一次。
+      // 等的是**事件**（生命周期跃迁）不是时长，跃迁必然发生（ready 或 stopped/failed），
+      // 所以不会无界挂住。为什么这一手必须有：热重启正是 agent 自己用工具发起的，
+      // 窗口里打进来的每条文件/终端命令都会真失败一次，且旧实现连原因都报错成
+      // 「不在命令白名单内」（known-issues #72）。
+      if (_isKeepaliveWindow(pluginId)) {
+        await _awaitLifecycleSettled(pluginId);
+        final PluginHost? again = _hosts[pluginId];
+        if (again != null && !again.isClosed) host = again;
+      }
+    }
     if (host == null || host.isClosed) {
       return StationCommandOutcome.failed(
-        '插件 $pluginId 未运行，命令未执行',
+        '插件 $pluginId 未运行，命令未执行（${_unavailabilityReason(pluginId)}）',
         code: ExecStationErrorCodes.pluginOffline,
       );
     }
-    final StationReply reply = await host.requestStation(
-      StationRequest(
-        requestId:
-            'exec-${DateTime.now().microsecondsSinceEpoch}-${context.command}',
-        stationId: context.stationId,
-        kind: StationKind.execute,
-        scope: context.scope,
-        payload: <String, dynamic>{
-          'command': context.command,
-          'arguments': context.arguments,
-        },
-        meta: <String, dynamic>{
-          'source_plugin_id': context.sourcePluginId,
-          'data_dir': dataDir,
-        },
-      ),
-    );
+    final StationReply reply = await host.requestStation(request);
     if (reply.isFailed) {
       // 失败也带载荷（`failedWith` 的语义）：`llm.call` 这类"命令没跑成、产出有价值"
       // 的场景靠它把已付费的模型正文交给调用方（known-issues #31）。
@@ -6545,11 +6561,20 @@ class PluginBus {
     // 热重启专用：先等旧世自己退（宽限 [uiSuspendGrace]），到点才 kill。
     // 其余调用方（停用 / 重启 / 卸载 / 换文件）行为逐字不变。
     bool gracefulFirst = false,
+    // 热重启专用：**先不摘执行站挂载**。
+    //
+    // 摘了再挂中间那一段（实测 0.23~2.3 s）里命令没有挂载点，会落到核心自己那份
+    // 假挂载上被拒（known-issues #72）。新一代用同一个 `mountId`（`plugin.<id>`）
+    // 重新挂上时原地替换，所以保留下来的这份不会变成第二条挂载；真下线 / 真失败时
+    // 由 [_setLifecycle] 的 stopped/failed 分支补摘，不会永久压住核心实现。
+    bool keepExecutorMounts = false,
   }) async {
     final PluginHost? host = _hosts.remove(pluginId);
     // 执行器插件下线 / 卸载 ⇒ 撤掉它挂到执行站的命令。
     // 否则 100 优先级的挂载会永久压住核心实现，卸载即坏。
-    _releasePluginExecutors(pluginId);
+    if (!keepExecutorMounts) {
+      _releasePluginExecutors(pluginId);
+    }
     // 片 D：UI 宿主与 stdio 宿主是两张表。断开时两边都收：哪怕配置刚改成 ui
     // （或反过来），也不会留下一个没人管的进程。**多窗口**：整批收，漏一个就是孤儿。
     final Map<String, UiHost> uiWindows =

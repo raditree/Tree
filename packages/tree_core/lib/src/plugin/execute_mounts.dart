@@ -108,6 +108,12 @@ class ExecuteStationMounts {
   String? mountInto(ExecuteStation station) {
     final List<String> failed = <String>[];
     for (final String command in station.commands) {
+      // **只挂自己真能处理的命令**：插件自建站声明的命令（`local.*` / `ssh.*` …）不在核心
+      // 点位表里，挂上去就是一份"恒拒绝"的假挂载——平时被插件自己的 `plugin.<id>`
+      // （priority 100）压着看不出来，一旦那份挂载被摘（插件热重启 / 停用），假挂载就
+      // 浮上来，把调用方误导成「命令不在执行站命令白名单内」且失败没有码
+      // （known-issues #72）。判据与下面 `_handle` 的白名单复核同一个函数，不留缝隙。
+      if (StationPoints.ownerOfCommand(command) == null) continue;
       final String? error = station.mount(
         command: command,
         mountId: '$mountIdPrefix.$command',

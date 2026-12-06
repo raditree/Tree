@@ -3912,7 +3912,7 @@ PTY（StreamController 非 IOSink）、`taskkill /T /F`（6/6 `onDone` 先于 `e
 
 ## #72 插件热重启的换代窗口里，命令被**核心自己那层假挂载**拒绝：报「不在执行站命令白名单内（挂载位置复核）」且无码
 
-**状态**：**未修**（2026-12-06 定位，方案候选见下，待定）。
+**状态**：**已修（2026-12-06，C1 + C2'）**；桌面应用需重建/重启后生效。
 **影响**：热重启 / 停用 / 卸载任何**自建执行站**的插件（本机执行器、SSH 执行器、files …）后，
 窗口期（实测 **0.23–2.3 s**）内打进去的每条命令都失败，文案误导（把人指向"白名单"），且 `code` 是 `unknown`
 ——调用方无法编程分支、不会重试。它是 #66 被放大的另一半：`local.lease.register` 落在这个窗口里同样会被拒。
@@ -3946,14 +3946,30 @@ PTY（StreamController 非 IOSink）、`taskkill /T /F`（6/6 `onDone` 先于 `e
 本地最小复现（纯进程内，`.tree/<agent>/.self/sub/s2/probe_whitelist.dart`）：插件挂载在 ⇒ 命中插件；
 `unmount` 后 ⇒ `mount=core.execute.local.exec.command`、文案逐字一致、`code=unknown`。
 
-### 修法候选（未拍板）
+### 修复（2026-12-06）
 
-- **C1（纠错，最省）**：`mountInto` 跳过 `!handles(command)` 的命令（约 3 行）——核心挂载不再冒充插件命令，
-  失败回归诚实的 `no_mount`。风险最低，但**不解决窗口**；
-- **C2'（治本，动核心）**：`station/command` 也走换代窗口缓冲（复用 `_isKeepaliveWindow`，把 `restartBuffer`
-  的语义从"站点投递"扩到"命令"），新一世 ready 后投递；需补 core 测试；
-- **C3（码）**：给 `no_mount` / `plugin_restarting` 结构化码，`tree.agent` 复用"确定未执行 ⇒ 只重试一次"判据；
-  注意 `local.lease.register` 目前**没有**被包进任何重试。
+- **C1（纠错）**：`execute_mounts.dart` 的 `mountInto` 对 `StationPoints.ownerOfCommand(command) == null`
+  的命令**直接跳过**（判据与 `_handle` 的白名单复核同一个函数）——核心挂载不再冒充插件命令。
+- **C2'（治本，等价于候选里的 C2 但更省）**：不新造命令队列，复用既有原语——
+  ① `_forwardStationCommand` 在宿主不在/已关且 `_isKeepaliveWindow` 成立时，
+  `await _awaitLifecycleSettled(pluginId)` 后重投一次（与插件工具那条判据逐字同源，等**事件**不等时长）；
+  ② 热重启路径 `_disconnect(keepExecutorMounts: true)` **先不摘挂载**，新一世用同一个 `mountId` 原地替换；
+  ③ 真落到 stopped/failed 时在 `_setLifecycle` 里补摘（幂等），避免"永久压住核心实现"。
+- 失败文案同时带上不可用原因（`插件 X 未运行，命令未执行（正在 booting（第 N 代还没就绪）…）`）。
+
+### 验证
+
+- `dart analyze` 零 issue；`test/plugin_mount_station_test.dart` 新增一条「核心挂载只挂点位表命令」用例：
+  **撤掉 C1 守卫即红、装回即绿**（红检已实测）；
+- `packages/tree_core` 全量两轮各 **727 通过 / 2 跳过 / 1 失败**，两轮失败**不是同一条**
+  （`plugin_config_api_test` 400 vs 200、`file_store_test` 临时目录删除 errno=145），单跑均绿
+  ⇒ 属既有并发/Windows 抖动，与本改动无关。
+
+### 遗留
+
+- **C2' 的窗口期行为还没有专门用例**：要测得准需要可延时 hello 的夹具或假宿主注入（`hostFactory` 已存在），
+  本轮没做；现有覆盖来自全量套件与 C1 的单点用例；
+- 核心改动要**重建桌面应用并重启**才生效（插件成品与此无关）。
 
 ### 未确认
 
