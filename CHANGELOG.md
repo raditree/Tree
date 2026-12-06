@@ -31,8 +31,17 @@
   （`FileOpenRequest.line` → `FileViewerState.revealLine`，`read` 用 `start_line`）；`edit` 仍进「详情」，
   详情页顶部新增「打开 <文件名>」按钮（行号 = 带上下文 diff 的 `startLine`）；
   ④ 选中态墨色**不再借 `colorScheme.primary`**（用户：「点击工具查看详情后文本变绿不是很好看」），
-  改取「设置 → 编辑器 → 文本高亮颜色」（`EditorSettings.textHighlightColor`，出厂 `#6FB8F1`、可自定义），
-  `RowInk` 的 hover / selected 档与工具行文件名、详情页「打开」按钮同用这一色。
+  改取「设置 → 编辑器」里的**两项**独立设置（[EditorSettings](plugins/tree.ui.default/lib/ui/services/editor_settings.dart)，
+  都与主题色解耦）：「文本高亮」`textHighlightColor`（出厂**白**，画行内文字与悬停 marker）、
+  「文件名高亮」`fileNameColor`（出厂 `#6FB8F1`，画工具行文件名、详情页「打开 <文件名>」按钮
+  以及 **markdown 渲染里的链接 / 工作区路径**——`MdStyles.link` 与文件预览的 `a` 样式都取它，
+  用户：「markdown 渲染的路径发现还是走的绿色那条路」）；
+  ⑤ `edit` 行**点文件名**打开文件并定位到这次改动的那一行（`FileOpenRequest.needle` = `new_text`，
+  查看器加载完自己 indexOf），点行内其它地方仍进详情；`read` / `edit` 定位后**框选整行**
+  （用户：「对应行要框选」「read 工具导航后对应行也要框选」）；
+  ⑥ 行尾增量**落库**（用户：「「+x -x」要点开看一次详情才会被缓存」）：`tree.agent` 的
+  `ConversationDb.buildDisplayRecord` 写 `diff`（与 `toolDiffStat` 逐字同口径）、
+  `displayRowToJson` 透出、`ChatMessage.diff` 接住、`backfillPreviews` 回填老库。
 
 - **对话页顶部只留「+」新建会话，上下文读数搬到右栏「LLM 调用」窗**（**修改**
   `plugins/tree.ui.default/lib/README.md` 不变量 18 ③~⑥ / 20 ⑥，`llm_calls_panel_test` 钉住）：
