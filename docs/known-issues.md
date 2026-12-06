@@ -3870,9 +3870,20 @@ Bad state: StreamSink is bound to a stream
 3. 异常发生在**订阅回调里**，`closeSink` 的 try/catch 抓不到 ⇒ 未捕获异步异常 ⇒ 进程退出。
 4. 并行把触发面放大：同时有多路 hook 在收尾 / 被 kill，flush 窗口叠加。
 
-**诚实标注**：机制已用最小复现证实（写入进行中调用 flush 必现同样 20 帧栈）；但生产上那一次 `add` 的
-**具体时序未能一比一复现**——实测 `process.exitCode` 通常在 stdout/stderr 关闭之后完成（普通大输出与
-"孙进程持管道"两种都如此），所以"退出即 flush"只在特定竞态下才响。
+**触发时序（2026-12-06 二次侦察已钉死）**：崩溃的 sink 是 **hook 的日志文件 sink**（`logFile.openWrite()`，
+`executor.dart:903`），触发者是该子进程的 `process.stdout/stderr.listen(sink.add)`——崩溃版本里是 tear-off，
+**没有任何 try/catch**。四步缺一不可：① 直接子进程退出 ⇒ `process.exitCode` 完成 ⇒ 旧 `closeSink` 里
+**立刻** `flush()`；② `exitCode` 完成 **≠** 两路输出已 `onDone`——当**孙进程仍持着管道写端**（`pwsh → dart/flutter`
+这类"改完在跑测试/构建"的形状）、或 OS 管道里还有未读完的数据时，`exitCode` 会先到（实测 5/5）；
+③ `flush()` 同步置 `_isBound`，窗口宽度 = 剩余 backlog 落盘时间：**1MB ≈ 9–45ms、8MB ≈ 49–76ms、
+32MB ≈ 152–238ms**；backlog 再小也有 ≥1 个事件循环 tick（1 字节 + microtask/0ms 定时器内 add **必中**）；
+④ 窗口内 pipe 数据事件派发 ⇒ 订阅回调 `sink.add` ⇒ 抛 bound（抛在订阅回调里，`closeSink` 的 try/catch 抓不到）。
+
+**对照实验（旧代码 vs 修复后）**：同一形状（孙进程持管道 + 8MB backlog）下，旧代码 88–101ms 窗口内
+3208/3466 次 add 落进去，**12940 次未捕获、全是 bound**，栈与现场 4 次逐帧同形；换成修复后的形状
+（等 `drained` + `appendLog`）**0 次**。已排除：插件 stdout（现场 4 次都没有 `收到 shutdown`/`stdin 已关闭`，
+`main` 的 flush 根本没走到；kit 的 stdout 写入自带 try/catch）、同步执行路径（`_collectBytes` 无 IOSink）、
+PTY（StreamController 非 IOSink）、`taskkill /T /F`（6/6 `onDone` 先于 `exitCode`）。
 
 ### 修复
 
@@ -3891,7 +3902,61 @@ Bad state: StreamSink is bound to a stream
 
 ### 遗留
 
-- bound 的**确切**触发时序仍无现场直证。下次命中时日志会留
-  `[local_executor] 未捕获异常（已吞下，插件继续运行）` + 完整栈，可据此定位到具体 sink；
-- 重启窗口里 `local.exec.command` 会短暂报「不在执行站命令白名单内（挂载位置复核）」（15:20:29 现场），
-  属另一条链，待另立条目。
+- 时序已钉死，但**旧日志无法定位到具体哪一个 hook 的 sink**（hook 不记命令、收尾静默）。护栏生效时
+  日志会留 `[local_executor] 未捕获异常（已吞下，插件继续运行）` + 完整栈，下次命中可据此收敛；
+- 重启窗口里的「不在执行站命令白名单内（挂载位置复核）」是独立一条链，已另立 **#72**；
+- 顺带观察（未查）：本机 `taskkill /T /F` 耗时异常（定 300/700ms，`exitCode` 4.7–5.1s 才到），
+  与"长命令收尾慢"可能同源，待另开线。
+
+---
+
+## #72 插件热重启的换代窗口里，命令被**核心自己那层假挂载**拒绝：报「不在执行站命令白名单内（挂载位置复核）」且无码
+
+**状态**：**未修**（2026-12-06 定位，方案候选见下，待定）。
+**影响**：热重启 / 停用 / 卸载任何**自建执行站**的插件（本机执行器、SSH 执行器、files …）后，
+窗口期（实测 **0.23–2.3 s**）内打进去的每条命令都失败，文案误导（把人指向"白名单"），且 `code` 是 `unknown`
+——调用方无法编程分支、不会重试。它是 #66 被放大的另一半：`local.lease.register` 落在这个窗口里同样会被拒。
+
+### 现象
+
+2026-12-06T15:20:29（`local_executor` 刚冷启动到第 2 代、核心刚发完 `plugin.restart`）：
+
+```
+工具执行失败：命令 local.exec.command 不在执行站命令白名单内，拒绝执行（挂载位置复核）
+```
+
+紧接着的下一条才变成「租约 … 未登记」。更硬的现场：`tree.agent.log 12-05 18:06:43.010`
+`local.lease.register` 吃到同一句，而 `core.log 18:06:42.953` 正是「下线：注销站点订阅」——**相隔 57 ms**。
+
+### 机制
+
+1. 文案与判据在 `packages/tree_core/lib/src/plugin/execute_mounts.dart:130-134`：`StationPoints.ownerOfCommand(command) == null`
+   ⇒ 拒绝。依据的是**核心点位表**（`plugin.*` 7 条 + `station.list/state` + `env.get/refresh`），
+   **不是**插件命令表；
+2. 同一文件的 `mountInto` 是个 `for (command in station.commands)` 循环——核心挂载把自己挂到了
+   **插件自建站的每一条命令**上（`StationHub._attach` 对**每个** `ExecuteStation` 都回调 `onExecuteStation`，
+   `stations.dart:924-932`），可它的 `_handle` 只认点位表 ⇒ 对 `local.exec.command` 这类**恒为拒绝**；
+3. 平时被插件自己的 `plugin.<id>` 挂载压住（`plugin_bus.dart:4985` `priority: 100`）；
+4. 热重启走 `hotRestart → _disconnect`，`_disconnect` 里 `_releasePluginExecutors(pluginId)`
+   （`plugin_bus.dart:6534-6541`，`unmount('plugin.$pluginId')`）把插件挂载摘掉 ⇒ **核心那层假挂载浮上来**；
+   新一世 `station/register` 重挂之前，所有命令都撞到它。核心启动期（`core_server.dart` 铺落盘执行站）也有同源窗口。
+5. `restartBuffer` **只覆盖站点投递**（`plugin_bus.dart:5276` 的 `_isKeepaliveWindow` → `restartBuffer.push`），
+   `station/command` 这条链没有同类缓冲 ⇒ 窗口里的命令连排队机会都没有。
+
+本地最小复现（纯进程内，`.tree/<agent>/.self/sub/s2/probe_whitelist.dart`）：插件挂载在 ⇒ 命中插件；
+`unmount` 后 ⇒ `mount=core.execute.local.exec.command`、文案逐字一致、`code=unknown`。
+
+### 修法候选（未拍板）
+
+- **C1（纠错，最省）**：`mountInto` 跳过 `!handles(command)` 的命令（约 3 行）——核心挂载不再冒充插件命令，
+  失败回归诚实的 `no_mount`。风险最低，但**不解决窗口**；
+- **C2'（治本，动核心）**：`station/command` 也走换代窗口缓冲（复用 `_isKeepaliveWindow`，把 `restartBuffer`
+  的语义从"站点投递"扩到"命令"），新一世 ready 后投递；需补 core 测试；
+- **C3（码）**：给 `no_mount` / `plugin_restarting` 结构化码，`tree.agent` 复用"确定未执行 ⇒ 只重试一次"判据；
+  注意 `local.lease.register` 目前**没有**被包进任何重试。
+
+### 未确认
+
+- 15:20:29.166 那条是"工具结果写入时刻"还是"发出时刻"（该会话没有 `messages.jsonl`，结果未落盘）；
+- `core.log 15:20:07` 收到**空 code** 与当前源码 `local_executor_plugin.dart` "必带 code" 不符
+  ⇒ 那一秒在跑的产物可能不是本树源码，不作结论。
