@@ -19,6 +19,38 @@
 
 ### 断言变化（新增 / 修改的 README 不变量）
 
+- **工具行的文件类行只给文件名 + 类型标识 + 增量缓存；高亮墨色独立成「文本高亮颜色」**
+  （**修改** `plugins/tree.ui.default/lib/README.md` 不变量 18，`tool_row_detail_test` /
+  `settings_text_highlight_test` / `file_tree_viewer_sync_test` 钉住）：
+  ① `read` / `write` / `edit` 的行正文**只给文件名**（用户 2026-12-06：「文件只留文件名，不带完整路径」），
+  前面加与右栏文件树同源的单色类型图标（`fileTreeVisualFor`），增量 `+N -M` **紧跟文件名**
+  （不许被 `Expanded` 推到行尾）；
+  ② 增量按**消息 id** 记进 `ToolDiffStatCache`（`ChatMessage` 构造时记账）：切会话后列表端点回的
+  显示行不带 `tool_arguments`，没有这层账就再也算不出增量（用户：「加缓存（不要切一次会话就丢）」）；
+  ③ `read` / `write` **整行点击直接进右栏「文件」页**打开该文件并定位到行
+  （`FileOpenRequest.line` → `FileViewerState.revealLine`，`read` 用 `start_line`）；`edit` 仍进「详情」，
+  详情页顶部新增「打开 <文件名>」按钮（行号 = 带上下文 diff 的 `startLine`）；
+  ④ 选中态墨色**不再借 `colorScheme.primary`**（用户：「点击工具查看详情后文本变绿不是很好看」），
+  改取「设置 → 编辑器 → 文本高亮颜色」（`EditorSettings.textHighlightColor`，出厂 `#6FB8F1`、可自定义），
+  `RowInk` 的 hover / selected 档与工具行文件名、详情页「打开」按钮同用这一色。
+
+- **对话页顶部只留「+」新建会话，上下文读数搬到右栏「LLM 调用」窗**（**修改**
+  `plugins/tree.ui.default/lib/README.md` 不变量 18 ③~⑥ / 20 ⑥，`llm_calls_panel_test` 钉住）：
+  ① 中栏标题栏的**会话选择下拉**与**临时员工 badge 入口**按用户 2026-12-06 摘掉（切会话在左栏的
+  两级树里、切临时员工在输入框右下的切换器里，一处一个入口），只保留一颗 `+`（`message-session-create`，
+  看临时员工过程时拒绝并说明原因）；② 「上下文」读数（`prompt_tokens` / `max_tokens`）不再占中栏
+  一条 32px 横条：中栏经新增的 `ui/services/context_reading_store.dart` 按 `(agent, 会话)` 发布
+  （身份校验 + 内容不变不通知），右栏「LLM 调用」窗在汇总条上方画一行「上下文」，右栏自己还留一条
+  账本兜底（最近一次 `turn` 的输入长度，只有分子、不编分母）。临时员工自己的读数照旧只在它自己的
+  身份条里，绝不并进主 agent。
+- **左栏会话列表是两级树，「创建会话」占列表第一行**（**修改**
+  `plugins/tree.ui.default/lib/README.md` 不变量 36，`session_tree_test` / `session_list_panel_test` 钉住）：
+  一级按**类型**（`置顶` / `未置顶`，没有置顶会话时不出现空标题）、二级按**时间**（`今天` / `一周内` /
+  `一月内` / `更早`，按本地日历日判今天、`updatedAt = 0` 落「更早」、未来时间戳算今天）；**置顶组不再
+  分桶**（语义是"我说了算"），桶内保持中栏发布的活跃倒序（分组口径是纯函数
+  `ui/services/session_tree.dart`，只分组不重排）；组标题可点折叠（默认全展开，折叠状态只活在内存）。
+  列表第一行是「创建会话」（`session-create`），与对话页那颗「+」是**两个入口**（用户明确要求都留）；
+  标题栏那颗「+」撤掉，一个动作只留一个入口。
 - **左栏会话列表靠底色分行、行左侧是 pin 键**（**修改** `plugins/tree.ui.default/lib/README.md` 不变量 36，
   `session_list_panel_test` 钉住）：条目之间**不画 `Divider`**，当前会话铺 `primaryContainer`@0.40、
   悬停 @0.18，**文字一律不变色不加粗**——"我在哪一行 / 鼠标在哪一行"只由这两档底色表达；行高固定
