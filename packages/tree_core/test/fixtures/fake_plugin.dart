@@ -88,8 +88,16 @@ void main(List<String> args) {
   String stderrLine = '';
   // 环境快照落盘：核心注入的键（AUMID / 数据根）与 `config.env` 在真进程里是否到位。
   String envDumpFile = '';
+  // 自建执行站：声明的唯一命令（空 = 不建站）。给"换代窗口里执行站命令不许被拒"的用例用。
+  String execStationCommand = '';
+  // 慢启动毫秒数：延后 hello 回包，把核心的"换代窗口"拉宽到可测。
+  int helloDelayMs = 0;
   for (int i = 0; i < args.length - 1; i++) {
     if (args[i] == '--events-file') eventsFile = args[i + 1];
+    if (args[i] == '--exec-station') execStationCommand = args[i + 1];
+    if (args[i] == '--hello-delay') {
+      helloDelayMs = int.tryParse(args[i + 1]) ?? 0;
+    }
     if (args[i] == '--ignore-ping-until') pingGateFile = args[i + 1];
     if (args[i] == '--relay-rewrite') relayRewrite = args[i + 1];
     if (args[i] == '--relay-key') relayKey = args[i + 1];
@@ -219,6 +227,47 @@ void main(List<String> args) {
     scheduleMicrotask(subscribeRelay);
   }
 
+  /// 自建**执行站**（`--exec-station CMD`）：只声明一条命令，收到就以 ok 回包。
+  ///
+  /// 供「换代窗口里 `station/command` 不许被拒」的用例（known-issues #72）：热重启本插件时，
+  /// 核心要么等新一世就绪再投，要么给出诚实的不可用原因——**不许**谎报成"命令不在白名单"。
+  Future<void> registerExecStation() async {
+    try {
+      final Map<String, dynamic> response = await requestCore(
+        'station/register',
+        <String, dynamic>{
+          'kind': 'execute',
+          'name': 'probe',
+          'description': '假插件自建执行站（换代窗口用例）',
+          'readme': '只声明一条命令，收到即回 ok。',
+          'commands': <String>[execStationCommand],
+        },
+      );
+      final Object? result = response['result'];
+      stdout.writeln(
+        jsonEncode(<String, dynamic>{
+          'jsonrpc': '2.0',
+          'method': 'log',
+          'params': <String, dynamic>{
+            'level': 'info',
+            'message': 'exec-station: ${jsonEncode(result ?? response)}',
+          },
+        }),
+      );
+    } catch (error) {
+      stdout.writeln(
+        jsonEncode(<String, dynamic>{
+          'jsonrpc': '2.0',
+          'method': 'log',
+          'params': <String, dynamic>{
+            'level': 'error',
+            'message': 'exec-station 失败：$error',
+          },
+        }),
+      );
+    }
+  }
+
   /// 声明 Q12 槽位：activity（左侧活动栏面板）+ panel（右栏 Tab）。
   void declareUi() {
     final List<Map<String, dynamic>> slots = <Map<String, dynamic>>[
@@ -334,11 +383,26 @@ void main(List<String> args) {
 
     switch (method) {
       case 'hello':
-        reply(<String, dynamic>{
-          'plugin_id': 'fake-plugin',
-          'name': '假插件',
-          'capabilities': <String>['tools'],
-        });
+        void answerHello() {
+          reply(<String, dynamic>{
+            'plugin_id': 'fake-plugin',
+            'name': '假插件',
+            'capabilities': <String>['tools'],
+          });
+          if (execStationCommand.isNotEmpty) {
+            scheduleMicrotask(registerExecStation);
+          }
+        }
+
+        // 慢启动（`--hello-delay`）：把回包推后，制造一个可观测的"换代窗口"。
+        if (helloDelayMs > 0) {
+          Future<void>.delayed(
+            Duration(milliseconds: helloDelayMs),
+            answerHello,
+          );
+        } else {
+          answerHello();
+        }
       case 'tools/list':
         if (noTools) {
           // 片 D：tools/list 是**可选能力**。回一个标准的 method not found，
@@ -406,6 +470,20 @@ void main(List<String> args) {
         final Map<String, dynamic> payloadMap = rawPayload is Map
             ? rawPayload.map((dynamic k, dynamic v) => MapEntry(k.toString(), v))
             : <String, dynamic>{};
+        // 自建执行站的命令（`--exec-station`）：核心把命令转给建站插件自己（`_forwardStationCommand`），
+        // 这里直接回 ok —— 用例只关心"投到没投到"，不关心内容。
+        if (execStationCommand.isNotEmpty &&
+            (payloadMap['command'] ?? '').toString() == execStationCommand) {
+          reply(<String, dynamic>{
+            'reply': <String, dynamic>{
+              'payload': <String, dynamic>{
+                'ok': true,
+                'echo': execStationCommand,
+              },
+            },
+          });
+          return;
+        }
         // **SSH 执行接管**（--ssh-execute）：按 `action` 回隧道形状回包，与核心侧
         // `StationTunnelLink` 的解析口径一致（`{ok, conn_id, root, agent}` / `{ok, tunnels}` …）。
         if (sshExecuteFamily && payloadMap.containsKey('action')) {

@@ -86,7 +86,7 @@ void main() {
       reason: '没有插件挂载时插件命令当然不成功，但不许谎报成白名单拒绝',
     );
     expect(
-      '${pluginCommand.error}',
+      pluginCommand.error,
       isNot(contains('挂载位置复核')),
       reason: '核心挂载不该挂到插件命令上（#72 的假挂载）；实际：${pluginCommand.error}',
     );

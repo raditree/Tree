@@ -3961,14 +3961,16 @@ PTY（StreamController 非 IOSink）、`taskkill /T /F`（6/6 `onDone` 先于 `e
 
 - `dart analyze` 零 issue；`test/plugin_mount_station_test.dart` 新增一条「核心挂载只挂点位表命令」用例：
   **撤掉 C1 守卫即红、装回即绿**（红检已实测）；
+- `test/plugin_hot_restart_exec_command_test.dart` 新增**窗口期**用例（真插件进程 + 真站点中枢 +
+  `--hello-delay 800` 把窗口拉宽，在窗口中间真发一条命令）：**撤掉 C1+C2' 即复现原始症状**
+  「命令 local.file.read 不在执行站命令白名单内，拒绝执行（挂载位置复核）」，装回即绿；
+  同时断言换代后命令继续可用（挂载被新一世原地替换，没留下第二条）；
 - `packages/tree_core` 全量两轮各 **727 通过 / 2 跳过 / 1 失败**，两轮失败**不是同一条**
   （`plugin_config_api_test` 400 vs 200、`file_store_test` 临时目录删除 errno=145），单跑均绿
   ⇒ 属既有并发/Windows 抖动，与本改动无关。
 
 ### 遗留
 
-- **C2' 的窗口期行为还没有专门用例**：要测得准需要可延时 hello 的夹具或假宿主注入（`hostFactory` 已存在），
-  本轮没做；现有覆盖来自全量套件与 C1 的单点用例；
 - 核心改动要**重建桌面应用并重启**才生效（插件成品与此无关）。
 
 ### 未确认
@@ -3976,3 +3978,41 @@ PTY（StreamController 非 IOSink）、`taskkill /T /F`（6/6 `onDone` 先于 `e
 - 15:20:29.166 那条是"工具结果写入时刻"还是"发出时刻"（该会话没有 `messages.jsonl`，结果未落盘）；
 - `core.log 15:20:07` 收到**空 code** 与当前源码 `local_executor_plugin.dart` "必带 code" 不符
   ⇒ 那一秒在跑的产物可能不是本树源码，不作结论。
+
+---
+
+## #73 本机 `taskkill /T /F` 收尾慢：kill 发起到进程真退 0.3~0.7s，`process.exitCode` 更晚（4.7~5.1s）
+
+**状态**：**未查**（2026-12-06 侦察时顺带观测到，只登记现象与复现线索）。
+**影响**：`local_executor` 的「取消 / 工具关停 / 软超时收尾」都靠 `taskkill /PID <pid> /T /F`；
+若这条命令本身就要几百毫秒、而 `exitCode` 要四五秒才到，会表现为**取消看起来"卡住"**、
+软超时转后台的判定变慢，也可能放大 #71 的收尾窗口（hook 的 `closeSink` 要等 `exitCode`）。
+
+### 现象（实验证据）
+
+S1 的对照实验（`.self/sub/s1/logs/killbulk`，脚本 `s1_parent.dart` mode `hold_bulk`，kill 点 700ms）：
+三轮都是 `taskkill` 返回后进程迟迟不退——
+
+```
+[iter 0] exit@5139 ms (code=1) | atExit: outDone=1 errDone=1 | closeMode=old flush=5ms
+[iter 1] exit@4930 ms (code=1) …   [iter 2] exit@4696 ms (code=1) …
+```
+
+即：kill 命令在 700ms 发出，`exitCode` 却在 **4.7~5.1s** 才完成；期间两路输出已经 `onDone`
+（所以 #71 的 bound 竞态没被这条路径触发，这正是当时把 `taskkill` 排除掉的原因）。
+
+### 待查方向
+
+1. 是不是 `taskkill /T` 在**进程树里还有孙进程**（`pwsh → dart/flutter`）时必须逐个等；
+2. 是不是 Windows 上 `Process.kill` 与 `taskkill` 混用导致句柄释放滞后；
+3. 与「长命令收尾慢 / 取消后仍跑几秒」的现场是否同源（若同源，应改走 Job Object 或
+   `TerminateProcess` + 单独的等待判活，而不是依赖 `taskkill` 的返回）。
+
+### 复现
+
+`dart test/fixtures` 无关；用 S1 留下的脚本即可（脚本已随报告保留在 agent 私有目录
+`.tree/<agent>/.self/sub/s1/`，306MB 的探测输出已删）：
+
+```
+dart .tree/<agent>/.self/sub/s1/s1_parent.dart hold_bulk old 3 700 <输出目录>
+```
