@@ -4092,3 +4092,74 @@ agent: station/command('station.state', {station_id: 'plugin.tree.ui.default.bro
 - 站点可见性判据：`packages/tree_core/lib/src/plugin/plugin_bus.dart`
   的 `_stationVisibleToTeam`（`station.state` 与 `station.list` 共用）。
 - 站点快照字段：`packages/tree_core/lib/src/plugin/station_instance.dart` 的 `describe()`。
+
+---
+
+## #75 「输入」在相邻两跳间严格交替（一份上下文两个数），且唯一能定性的日志从未落盘
+
+**状态**：已修（2026-12-12）：`LlmAgentEngine` 的 `log:` 接上 + 日志补三项定性量 + 两条门禁。
+
+### 现象（现场）
+
+用户看「本轮调用列表」问："为什么 responses 调用输入长度差距这么大"（4 条：442,724 / 797,803 /
+444,190 / 799,812）。起初容易当成"某几跳异常"或"用户在比对不同任务"——都不是。
+
+`usage.jsonl`（会话 `ses_1797068966743_7ac043_c`，`source=turn` 全量 500 条）逐条排开：
+**相邻两跳的比值只取两个值**——上跳中位 `1.808×`、下跳中位 `0.556×`，两档**各自单调增长**
+（差额从早期 ~2 万拉到 23:51 的 35.7 万）；同时**两档 `cached ≈ input − 1~3k`**
+（即两份前缀各自都几乎满命中）。⇒ 不是"某跳出错重发"，而是**一份上下文被两个数表示**。
+
+同一 agent 的另一个会话（`ses_1797068548896_ec82f9_1`，差额约 10 万）逐条同构 ⇒ 机制性，与内容无关。
+
+### 根因（两件事，必须分开说）
+
+1. **两档的成因**＝`previous_response_id` 增量链的状态差异（`if_response_chain: true`，
+   模型 `go/deepseek-v4.1-flash`）。`LlmSession.run` 每跳重新判定
+   `chaining = chain.active && messages.length > coveredCount && chain.matches(messages)`：
+   成立则只发 `messages.sublist(inputStart)`；一旦链被清（压缩 / handover / 中转点改写 /
+   换模型）就 **`inputStart=0` ⇒ 发全量**。全量跳 = 端点侧"整份上下文"的 token，增量跳 =
+   服务端上下文 + 少量新增 —— 这就是那两个数的来源。
+2. **"为什么查不出到底是哪一种"**＝**这条日志从来没落过盘**。`llm_session.dart` 里那行
+   `请求已发出：… 增量=…（previous_response_id=…）` 是为"会话失声"专门加的，但
+   `agent_runtime.dart` 构造 `LlmAgentEngine` 时**没传 `log:`**，于是引擎与会话里
+   所有 `log?.call(...)` 全静默（同批失踪的还有"previous_response_id 已失效，退回全量重试"、
+   "上下文超出预算，已裁掉最早的 N 条"、"token_scale 已刷新"）。排查时只能靠 `usage.jsonl` 反推。
+
+### 修复
+
+- `agent_runtime.dart`：`LlmAgentEngine(..., log: mediaLog)`（`mediaLog` 就是同作用域的
+  `stderr.writeln('[tree.agent] …')`，与 `visionResolver` / `mediaResolver` 共用同一个）。
+- `llm_session.dart` 那行日志补三样**足以定性**的量（原来只有条数，对不上 token）：
+  - `agent=` / `session=`：多会话并发时日志必须能归到会话（否则锯齿对不上号）；
+  - `字符=`：`request.contextChars()`（= token_scale 学习的分子口径），除以 `token_scale`
+    ≈ 本跳 prompt 的预期值，与端点真值一比就知道差在哪；
+  - `链=full` / `链=增量 N/M 条（previous_response_id=…）`：**直接判据**。
+    另外外层套了 `if (log != null)`，不接日志时不白算字符数。
+- 门禁 `llm_session_test.dart` 两条：首跳必须 `链=full` 且带 `agent=`/`session=`/`字符=`；
+  第二跳必须 `链=增量 1/4 条（previous_response_id=resp_1）`；以及"不接 log 也要照常跑完并推进链"。
+
+### 修复后实测（同机、同模型，2026-12-13 07:14~07:16）
+
+日志与 `usage.jsonl` 用 `duration_ms` 反推起点严格配对（时间戳有秒级截断，不能靠肉眼对）：
+
+| 日志 | 字符 | 链 | 端点 prompt | cached |
+| --- | --- | --- | --- | --- |
+| turn=0 | 998,357 | **full** | 166,812 | — |
+| turn=1 | 1,003,062 | 增量 | 356,922 | — |
+| turn=2 | 1,004,438 | **full** | 169,252 | 166,784 |
+| turn=3 | 1,006,492 | 增量 | 358,697 | 356,864 |
+| turn=4 | 1,010,741 | **full** | 170,311 | 169,216 |
+| turn=5 | 1,011,326 | 增量 | 361,247 | 358,656 |
+
+**结论（与本文 #75 开头"小档=增量"的直觉相反，以实测为准）**：在这个端点上
+**`链=full` 跳 ≈ 16.9 万，`链=增量` 跳 ≈ 35.9 万**，即"发全量"的那一跳 prompt **更小**。
+说明该端点（`opencode.ai/zen/go/v1`）对"全量 + 无 `previous_response_id`"只计本次 input，
+而对增量请求会把服务端已存上下文一并计入 `usage.input_tokens`（`cached_tokens` 同步跟着涨）。
+⇒ **计费/统计口径上的"输入长度"不等于"本次发出去多少字节"，两份数都不是 bug**；
+真正的问题是过去无法把这层区别说出来。★ 该口径来自单端点实测，换端点须重测，勿平移。
+
+### 遗留
+
+- 交替本身**未消除**（也不该消除：增量链是 `if_response_chain` 的既定行为）。若用户希望读数
+  稳定，只能关掉 `if_response_chain`（纯全量单线）或调低压缩阈值，属取舍而非修复。
+- 上表的"端点如何计增量请求的 input"仅由 usage 推断，未读端点文档/计费说明核实。
