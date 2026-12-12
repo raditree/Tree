@@ -33,6 +33,45 @@ String?        copyRelativePath(String relativePath)                            
 - 另加一条 `openWithSystem()`（默认程序打开）：本轮**只给内嵌卡与"不可预览"卡用**，
   不进右键菜单（用户没要这个语义，留一个入口就够）。
 
+#### 1.1 tab 右键菜单的**最终条目清单**（顺序即菜单顺序，用户 2026-12-12 截图确认现状 5 条）
+
+现状（2026-12-12 真机截图，`tmarkdown-and-file-explorer-recon.md` 的 tab 上右键）：
+
+```
+切到源码                 ← 仅当 canTogglePreview（md/svg）
+复制内容                 ← 仅当 canCopyContent
+重新加载（放弃未保存的改动） ← 仅当 canReload
+下载
+关闭
+```
+
+**「保存」这次没出现是正确行为**：它只在 `isDirty` 为真时才进菜单（
+[file_panel.dart:900](../../../plugins/tree.ui.default/lib/ui/widgets/file_panel.dart#L900) 起的 `if (state != null && state.isDirty)`），
+截图里那个文件没有未保存改动 ⇒ 不出现。这条口径**不改**。
+
+改后（8~10 条，按**分组**排，不留一条长列表）：
+
+| 组 | 条目 | 出现条件 | 落到哪 |
+| --- | --- | --- | --- |
+| ① 编辑 | 保存（`Ctrl+S`） | `isDirty` | 既有 `saveIfDirty` |
+| | 切到源码 / 切到预览 | `canTogglePreview` | 既有 `togglePreview` |
+| ② 内容 | 复制内容 | `canCopyContent` | 既有 `copyContent` |
+| | 复制路径（绝对） | **总是**（本地 / SSH 都能算相对，绝对算不出时给可读原因） | **新** `WorkspacePathService.copyPath` |
+| | 复制相对路径 | **总是** | **新** `copyRelativePath` |
+| ③ 磁盘 | 在文件资源管理器中显示（`Ctrl+O`） | 移动端不出现；SSH / 未配工作目录时置灰 + tooltip 说原因 | **新** `revealInExplorer` |
+| | 重新加载（放弃未保存的改动） | `canReload` | 既有 `reloadFromDisk` |
+| | 在树中定位 | 树可见且有该路径时 | **新** `FileTreeReveal`（§2） |
+| ④ 其它 | 下载 | 总是 | 既有 `_handleDownload` |
+| | 关闭（`Ctrl+W`） | 总是 | 既有 `_closeFile` |
+
+**为什么"算不出绝对路径"时置灰而不是整条隐藏**：用户点过就知道这条路存在、只是当前 agent 走 SSH/没配工作目录；
+整条消失会让人以为"这个功能对某些文件不生效"，而置灰 + tooltip 说的是"为什么不行、去哪改"——
+这与本仓既有口径一致（[file_tree.dart:1518](../../../plugins/tree.ui.default/lib/ui/widgets/file_tree.dart#L1518) 的 `_reveal` 今天就是弹一句原因）。
+
+**同一份清单也给树右键菜单用**（§2 之后的树菜单改造）：树的条目是 tab 的子集，
+即「在文件资源管理器中显示 / 复制路径 / 复制相对路径 / 重命名 / 删除 / 下载 / 新建」，**顺序与分组同源**，
+由 `TreeMenuEntry` 的 `group` 字段统一切分，不在两处各写一遍顺序。
+
 ### 2. A2｜树自动展开到已打开文件（插座⑥）
 
 新增 `lib/ui/services/file_tree_reveal.dart`：

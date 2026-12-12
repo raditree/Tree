@@ -116,8 +116,8 @@
 | --- | --- | --- | --- | --- |
 | **T1-1** | ⑥ | `FileTreeReveal` 通道（request/claim）+ `FileTree` 消费（逐级展开/选中/滚入视口） | `ui/services/file_tree_reveal.dart`(新)、`file_tree.dart` | `test/file_tree_reveal_test.dart`：`a/b/c.txt` 后 `_expanded ⊇ {a,a/b}`、选中、行在视口内、`_loadDir` 不重复、workspaceId 不匹配忽略 |
 | **T1-2** | ⑥ | `FilePanel._openFile` / `FileOpenRequest` 落地后发 reveal；tab 菜单加「在树中定位」 | `file_panel.dart` | 打开文件后树自动展开（面板足够宽时）；窄面板时不叫回树但菜单项仍在 |
-| **T1-3** | ②③ | tab 右键菜单 3 条（在资源管理器中显示 / 复制路径 / 复制相对路径） | `file_panel.dart` | `file_editor_test` 增：3 项存在、点击调 `WorkspacePathService`、SSH 模式下 reveal 给可读原因而不是假装成功 |
-| **T1-4** | ②③ | 树右键菜单拆成 Copy Path / Copy Relative Path（**行为修正**），reveal 走插座 | `file_tree.dart` | `file_tree_explorer_test` 改断言（文案 + 剪贴板内容：一条绝对、一条相对）；CHANGELOG 记行为变更 |
+| **T1-3** | ②③ | tab 右键菜单加 3 条并按**四组**重排（编辑 / 内容 / 磁盘 / 其它），条目条件与顺序见分册 C §1.1 的表 | `file_panel.dart` | `file_editor_test` 增：干净文件右键 = 10 条且按组顺序（**「保存」不出现**）；有改动时「保存」出现在第一组首位；三项新条目各自调 `WorkspacePathService`；SSH 模式下 reveal 置灰 + tooltip 说原因（不是整条消失） |
+| **T1-4** | ②③ | 树右键菜单拆成 Copy Path / Copy Relative Path（**行为修正**），reveal 走插座；顺序与分组与 tab 同源（`TreeMenuEntry.group`） | `file_tree.dart` | `file_tree_explorer_test` 改断言（文案 + 剪贴板内容：一条绝对、一条相对）；新增一条"树与 tab 的条目顺序由同一份清单产生"的对照用例；CHANGELOG 记行为变更 |
 | **T1-5** | ⑦ | 查找/替换条：`Ctrl+F` 开、`Ctrl+H` 替换模式、`Esc` 关；高亮全部命中 + 当前项；替换单个/全部 | 新增 `ui/widgets/find_bar.dart`、`file_viewer.dart` | `test/find_bar_test.dart`：命中计数、跳下一个循环、替换只改选区、只读文件里替换键置灰且给原因、分块浏览态下按钮置灰 |
 | **T1-6** | ⑦ | `Ctrl+O` / `Ctrl+W` 接线；键位表与菜单文案同源 | `file_panel.dart`、`file_viewer.dart` | `test/editor_shortcuts_test.dart`：三键各自触发一次命令；无 tab 时 `Ctrl+W` 不报错 |
 | **T2-1** | ① | `FileKind` 消费方接二进制判定：查看器加"二进制文件不支持查看"卡（含三颗动作） | `file_viewer.dart` | 打开 `.exe` fixture：显示该文案、三颗键可用、正文区不出现乱码；打开无扩展名文本仍可编辑 |
