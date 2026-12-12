@@ -1,0 +1,333 @@
+# 分册 F：分期与每期规模（实测基线）
+
+> 分册：主索引见 [tmarkdown-and-file-explorer-recon.md](../tmarkdown-and-file-explorer-recon.md)
+> （需求总览 / 接线总图 / 拍板记录 / 任务拆分 / 门禁与范围都在主索引）。
+> 日期：2026-12-12。用户要求：「**先分期，然后量好每期的改动文件规模**」。
+
+---
+
+## 0. 怎么读这份数字（口径先声明）
+
+每个数字标了来源，**不要混用**：
+
+| 标记 | 含义 | 可信度 |
+| --- | --- | --- |
+| **实测** | 2026-12-12 在 `plugins/tree.ui.default` / `plugins/files` / `plugins/tree.agent` 工作副本上数出来的**当前**行数 | 准确（可复算） |
+| **≈ 新增** | 新文件的**落地后行数**估计（按本仓同类文件的注释密度：**代码 1 行 ≈ 注释 1.2 行**） | 估算，误差 ±30% |
+| **≈ 改写** | 改动落在既有文件里的**净变化**（`+add −del` 的和） | 估算，误差 ±40% |
+
+估算方法：拿本仓最近三次同类改动的实际 diff 做校准——
+插件仓 `3c1147f`（顶栏三栏菜单 + 左栏两级树 + 读数搬家）14 文件 **+1129/−676**、`f208763`（圆角化，39 文件）**+740/−362**、
+`d169bd1`（顶栏三栏菜单）单文件 ≈ +400。本仓的注释密度高（为什么这么做要写清），
+所以"净新增行数"通常落在"实际改动行数"的 0.6~0.7 之间。
+
+**一条硬口径**：每期的"改动文件数"只数**必须改**的；测试文件单列（它们与实现同批提交，但不计入风险面）。
+
+---
+
+## 1. 分期总表
+
+分 7 期，每期**独立出包真机验收**。期与期的划分依据是「用户能感知的形态变化」，
+不是「代码分层」——这样每期出包都有可看的东西。
+
+| 期 | 名字 | 用户出包能看到什么 | 任务 | 跨仓 |
+| --- | --- | --- | --- | --- |
+| **P1** | 菜单换代 + tab 三条 | 右键菜单变矮变快（48→28px、300ms→90ms）；tab 多三条（资源管理器显示 / 复制路径 / 复制相对路径） | W-4 W-5 W-6 T1-3 T1-4 | 否 |
+| **P2** | 文件树跟随 + 分类收口 | 打开文件时左边树自动展开并选中；三套扩展名表合成一套（行为不变） | W-1 W-2 T1-1 T1-2 | 否 |
+| **P3** | 二进制与快捷键 | 点开 `.exe` 出「二进制文件不支持查看」；Ctrl+F 查找、Ctrl+H 替换、Ctrl+O、Ctrl+W 可用 | T2-1 W-7 T1-5 T1-6 | 否 |
+| **P4** | 大文件不卡 | 3 MB 文件打开秒开、可滚全篇；点编辑才拉全文 | T2-2 T2-3 T2-4 | **是（files）** |
+| **P5** | 内嵌文件卡 + 对话页附件 | 消息里的附件卡持久（切会话/重启后还在）；Markdown 里 `[](路径)` 出卡片、`![]()` 出图 | T3-1 T3-2 T3-3 T3-4 T5-1 T5-2 | **是（tree.agent）** |
+| **P6** | 文档能力（折叠 / 懒渲染 / HTML / 流程图） | 嵌套折叠块可展开；大 Markdown 不卡；HTML 与流程图能画 | W-9 W-10 T4-1 T4-2 T6-1 T6-2 | 否 |
+| **P7** | 渲染态编辑 + 交互按钮 | 双击渲染块就地改；`{{button:…}}` 可点 | T7-1 T7-2 | 否 |
+
+> P6 是唯一"功能密度高但用户感知弱"的一期（折叠/HTML/流程图都是"有就用、没有也不影响主流程"），
+> 可以按需砍成 P6a（折叠 + 懒渲染）/ P6b（HTML + 流程图）分两次出包。
+
+---
+
+## 2. 每期规模（实测基线 + 估算）
+
+### P1｜菜单换代 + tab 三条
+
+**实测现状**（要被改写的既有代码）：
+
+| 文件 | 现有行数 | 要动的地方（行号实测） | 块体积（实测） |
+| --- | --- | --- | --- |
+| `lib/ui/widgets/subagent_view_switcher.dart` | **246** | `PopupMenuButton` @70 | **82 行** |
+| `lib/ui/widgets/file_tree.dart` | **1645** | `_showContextMenu` @1131 | **67 行** |
+| `lib/ui/widgets/file_sync_button.dart` | **412** | `PopupMenuButton` @273 | **49 行** |
+| `lib/ui/widgets/session_list_panel.dart` | **794** | `showMenu` @123 | **45 行** |
+| `lib/ui/widgets/window_chrome.dart` | **660** | `PopupMenuButton` @382 | **42 行** |
+| `lib/ui/widgets/production_line_workbench.dart` | —— | `@2136` / `@1279` | **42 + 24 行** |
+| `lib/ui/widgets/file_panel.dart` | **1091** | `_showTabMenu` @891 | **39 行** |
+| `lib/ui/widgets/agent_list.dart` | **264** | `showMenu` @92 | **34 行** |
+| `lib/ui/widgets/mode_switch.dart` | **79** | `PopupMenuButton` @48 | **29 行** |
+| `lib/ui/widgets/production_line_panel.dart` | —— | `PopupMenuButton` @265 | **21 行** |
+| `lib/ui/widgets/message_input.dart` | **1123** | `PopupMenuButton` @852 | **19 行** |
+| `lib/ui/widgets/terminal_panel.dart` | **1229** | `showMenu` @375 | **15 行** |
+| **13 处合计** | —— | —— | **508 行** |
+
+**改动清单与体量**：
+
+| 动作 | 文件 | 规模 |
+| --- | --- | --- |
+| **新增** `ui/widgets/context_menu.dart`（`showContextMenu` + `TreeMenuEntry` + 常量 + `TreeSelectionToolbar`） | 1 新文件 | ≈ 320 行 |
+| **新增** `ui/services/workspace_reveal.dart`（相对↔绝对 / reveal / copy×2 / openWithSystem） | 1 新文件 | ≈ 150 行 |
+| **改写** 13 处菜单调用（508 行 → 按 `TreeMenuEntry` 重写，每处平均 508/13 ≈ 39 行降到 ≈ 14 行） | 12 个既有文件 | ≈ 净 **−300** 行（−508 +190） |
+| **删除** `file_tree.dart` 的 `_reveal`(25 行) + `_copyPath`(4 行)，改调插座 | 1 文件 | ≈ 净 −29 行 |
+| **改写** tab 菜单（39 行 → 4 组 8~10 条，含条件项） | `file_panel.dart` | ≈ +35 行 |
+| **新增** 测试 `test/context_menu_test.dart`（行高 / 转场 / 禁用项 / 快捷键提示位） | 1 新文件 | ≈ 180 行 |
+| **新增** 测试 `test/workspace_reveal_test.dart`（四分支） | 1 新文件 | ≈ 110 行 |
+| **新增** 测试 `test/context_menu_usage_test.dart`（扫源码禁用裸 `showMenu(`） | 1 新文件 | ≈ 50 行 |
+| **改** `test/file_tree_explorer_test.dart`（**817 行**）里菜单相关断言 | 既有测试 | ≈ 改 40 行 |
+
+**P1 总量**：实现 **16 个文件**（3 新 + 13 改）/ 测试 **4 个文件**（3 新 + 1 改）
+≈ **新增 810 行 / 删除 340 行 / 净 +470 行**。
+风险：**低**（无协议改动、无跨仓、13 处行为等价替换）。
+
+---
+
+### P2｜文件树跟随 + 分类收口
+
+**实测现状**：
+
+| 文件 | 现有行数 | 关键块 |
+| --- | --- | --- |
+| `lib/ui/widgets/file_tree.dart` | **1645** | `_expanded`/`_listings`/`_scrollIntoView` 私有态；`_loadDir` @277 |
+| `lib/ui/widgets/file_viewer.dart` | **1810** | 类型常量区 **61 行**（`_FileType` + 5 张 `const List`）+ `_fileType` getter **10 行** |
+| `lib/ui/widgets/file_tree_icon.dart` | **227** | 3 张 `Set` @90/@95/@100 + 3 处判定 @127/@141/@155 |
+
+**改动清单**：
+
+| 动作 | 文件 | 规模 |
+| --- | --- | --- |
+| **新增** `ui/services/file_kind.dart`（枚举 + `fileKindOf()` + 能力谓词） | 1 新文件 | ≈ 260 行（含注释；纯逻辑 ≈ 120 行） |
+| **改写** 查看器类型判定：61 行常量区 + 10 行 getter → 调 `FileKind` | `file_viewer.dart` | ≈ 净 **−55** 行 |
+| **改写** 树图标：3 张 Set + 3 处判定 → 读 `FileKind` | `file_tree_icon.dart` | ≈ 净 **−45** 行 |
+| **新增** `ui/services/file_tree_reveal.dart`（通道 + claim） | 1 新文件 | ≈ 90 行 |
+| **改写** `FileTree`：挂监听 + 逐级展开 + 选中 + 滚入视口 | `file_tree.dart` | ≈ +90 行 |
+| **改写** `FilePanel`：`_openFile` 后发请求；tab 菜单加「在树中定位」 | `file_panel.dart` | ≈ +20 行 |
+| **新增** 测试 `test/file_kind_test.dart` | 1 新文件 | ≈ 150 行 |
+| **新增** 测试 `test/file_tree_reveal_test.dart` | 1 新文件 | ≈ 170 行 |
+| **改** `test/file_tree_icon_test.dart`（**165 行**）/ `file_editor_test.dart`（**1042 行**）：**断言不许改**，只允许增 | 既有测试 | ≈ +60 行 |
+
+**P2 总量**：实现 **5 个文件**（2 新 + 3 改）/ 测试 **4 个**（2 新 + 2 改）
+≈ **新增 480 行 / 删除 100 行 / 净 +380 行**。
+风险：**中**——W-2 是"行为必须逐字节不变"的重构，判据是**既有测试一条都不改**。
+
+---
+
+### P3｜二进制与快捷键
+
+**实测现状**：
+
+| 文件 | 现有行数 | 关键块 |
+| --- | --- | --- |
+| `lib/ui/widgets/file_viewer.dart` | **1810** | `_buildBody` @697、`_buildUnsupportedView` @1527、`_handleEditorKey` @804 |
+| `lib/ui/widgets/file_panel.dart` | **1091** | `_showTabMenu` / tab 条 |
+| `lib/ui/pages/main_page.dart` | **2720** | `CallbackShortcuts` @777（**只挂 Ctrl+J**） |
+
+**改动清单**：
+
+| 动作 | 文件 | 规模 |
+| --- | --- | --- |
+| **改写** 查看器：二进制分支 → 「二进制文件不支持查看」卡（复用 `_buildUnsupportedView` 加一颗"用默认程序打开"） | `file_viewer.dart` | ≈ +45 行 |
+| **新增** `ui/services/editor_commands.dart`（枚举 + 注册/派发/可用性 + 键位表） | 1 新文件 | ≈ 150 行 |
+| **新增** `ui/widgets/find_bar.dart`（查找/替换条：命中计数、上下跳、单/全替换） | 1 新文件 | ≈ 380 行 |
+| **改写** `file_viewer.dart` 接 `EditorCommands`（注册 save/find/replace/reveal/closeTab） | 同上 | ≈ +60 行 |
+| **改写** `file_panel.dart` 挂 `CallbackShortcuts` 派发 | 同上 | ≈ +30 行 |
+| **新增** 测试 `test/editor_commands_test.dart` | 1 新文件 | ≈ 120 行 |
+| **新增** 测试 `test/find_bar_test.dart` | 1 新文件 | ≈ 220 行 |
+| **改** `test/file_editor_test.dart`（1042 行）：二进制卡断言 + 不加破坏既有 | 既有测试 | ≈ +50 行 |
+
+**P3 总量**：实现 **4 个文件**（2 新 + 2 改）/ 测试 **3 个**（2 新 + 1 改）
+≈ **新增 875 行 / 删除 20 行 / 净 +855 行**。
+风险：**中**——查找替换条是本批**新增 UI 体量最大**的一块（≈380 行），
+且要处理"只读 / 分块浏览态下禁用替换"两个条件。
+
+---
+
+### P4｜大文件不卡（跨仓）
+
+**实测现状**：
+
+| 文件 | 现有行数 | 关键点 |
+| --- | --- | --- |
+| `plugins/files/lib/src/service.dart` | **671** | `content` 只认 `path`（@143-147） |
+| `plugins/files/lib/src/local_files.dart` | **700** | `maxContentBytes` = 8 MB（@21）；`content()` @131 |
+| `plugins/files/lib/src/remote_files.dart` | **889** | `maxReadBytes` 8 MB（@78）；`readChunkBytes` 已有（@84） |
+| `lib/ui/widgets/file_viewer.dart` | **1810** | 一次性整份读 + `TextField` 全文 |
+
+**改动清单**：
+
+| 动作 | 仓 / 文件 | 规模 |
+| --- | --- | --- |
+| **改写** `content` 路由：解析 `start_line`/`line_count`/`max_bytes`，回 `total_lines`/`binary` | files · `service.dart` | ≈ +55 行 |
+| **改写** 本机实现：带参数转调既有 `readFile(startLine, lineCount, maxBytes)` | files · `local_files.dart` | ≈ +60 行 |
+| **改写** 远端实现：按行读（`readChunkBytes` 已有）+ `wc -l` 取总行数 | files · `remote_files.dart` | ≈ +95 行 |
+| **新增** files 插件测试（三分支：无参数=逐字节不变 / 取中间 100 行 / binary 判定） | files · 测试 | ≈ 220 行 |
+| **新增** `ui/services/chunked_text_source.dart`（`TextSource` 抽象 + `WholeTextSource` + `ChunkedTextSource`） | 1 新文件 | ≈ 320 行 |
+| **改写** 查看器：浏览态接分块、编辑前拉全文 + 闸门 | `file_viewer.dart` | ≈ +180 行 |
+| **新增** 测试 `test/chunked_text_source_test.dart`（3 MB fixture） | 1 新文件 | ≈ 200 行 |
+
+**P4 总量**：实现 **5 个文件**（4 改 + 1 新）/ 测试 **2 处**
+≈ **新增 1130 行 / 删除 30 行 / 净 +1100 行**（其中 files 插件 210 行、UI 880 行）。
+风险：**中高**——唯一的**协议面增量**（虽全部可选、缺省行为不变），
+且 `file_viewer.dart` 要同时容纳"整份 / 分块 / 编辑"三态。
+
+---
+
+### P5｜内嵌文件卡 + 对话页附件（跨仓）
+
+**实测现状**：
+
+| 文件 | 现有行数 | 关键点 |
+| --- | --- | --- |
+| `lib/ui/text/markdown/ast.dart` | **198** | 无 `MdEmbed` 节点 |
+| `lib/ui/text/markdown/inline_parser.dart` | **330** | `image: true` 已产出（@116） |
+| `lib/ui/text/markdown/render.dart` | **747** | 图片分支只出 alt 文本（@446-453） |
+| `lib/ui/text/markdown/styles.dart` | **340** | 要加内嵌卡三档高度常量 |
+| `lib/ui/text/markdown/metrics.dart` | **331** | 要覆盖新块的高度预排 |
+| `lib/ui/widgets/message_cards.dart` | **943** | `_buildAttachments` @430（临时卡片） |
+| `plugins/tree.agent/lib/src/store/conversation_db.dart` | **797** | `'attachments': null` @543 |
+| `plugins/tree.agent/test/conversation_db_test.dart` | **753** | 要补显示行断言 |
+
+**改动清单**：
+
+| 动作 | 仓 / 文件 | 规模 |
+| --- | --- | --- |
+| **新增** `ui/services/media_probe.dart`（时长 + 封面三级来源） | 1 新文件 | ≈ 420 行（mp3/wav/flac/m4a 时长 ≈180，封面 ≈140，缓存 ≈60） |
+| **改写** AST：加 `MdEmbed`（path / image / size / kind / title） | `ast.dart` | ≈ +45 行 |
+| **改写** 行内解析：`[](p)` 与 `![](p)` 产 embed（保留退化路径） | `inline_parser.dart` | ≈ +70 行 |
+| **改写** 渲染：`MdEmbedCard` 三档高度 + 图片/封面/时长 | `render.dart` | ≈ +260 行 |
+| **改写** 样式与标尺：三档高度常量 + `measureHeight` 覆盖 embed | `styles.dart`、`metrics.dart` | ≈ +90 行 |
+| **改写** 对话页附件卡 → 复用 `MdEmbedCard` | `message_cards.dart` | ≈ 净 **−40** 行（930→去掉临时卡片，改调渲染层） |
+| **改写** tree.agent 显示行：`attachments` 摘要 + 老库回填 | tree.agent · `conversation_db.dart` | ≈ +55 行 |
+| **新增/改** 测试：`markdown_embed_test`(≈240) / `media_probe_test`(≈180) / `attachment_persist_test`(≈120)；改 `message_render_test`(329 行)、`conversation_db_test`(753 行) | 5 个测试 | ≈ +560 行 |
+
+**P5 总量**：实现 **8 个文件**（6 UI + 1 新 + 1 tree.agent）/ 测试 **5 个**
+≈ **新增 1130 行 / 删除 80 行 / 净 +1050 行**。
+风险：**中高**——`media_probe` 是自研二进制解析（时长/封面），fixture 不好造假；
+且要保证"拿不到媒体信息就退化成文件卡"的三级降级真的走得通。
+
+---
+
+### P6｜文档能力（折叠 / 懒渲染 / HTML / 流程图）
+
+**实测现状**：
+
+| 文件 | 现有行数 | 关键点 |
+| --- | --- | --- |
+| `lib/ui/text/markdown/block_parser.dart` | **513** | 无 fold；块扫描单遍 |
+| `lib/ui/text/markdown/render.dart` | **747** | `_buildBlock` @239 是 **8 分支 switch** |
+| `lib/ui/metrics/row_metrics.dart` | **431** | `RowExpandStore` 可复用 |
+| `lib/ui/text/markdown/metrics.dart` | **331** | 要覆盖 fold / html / graph 高度 |
+
+**改动清单**：
+
+| 动作 | 文件 | 规模 |
+| --- | --- | --- |
+| **新增** `ui/text/markdown/registry.dart`（`MdBlockRenderer` 注册表 + 兜底） | 1 新文件 | ≈ 170 行 |
+| **改写** `render.dart`：`_buildBlock` 8 分支 switch → 查表 + 兜底 | `render.dart` | ≈ 净 **−90** 行（switch 拆成独立 renderer） |
+| **新增** 6 个 block renderer 文件（paragraph/heading/code/quote/list/table 各一，从 switch 搬出） | 6 新文件 | ≈ 520 行（搬移，非新增逻辑） |
+| **改写** `metrics.dart` 同步查表 | `metrics.dart` | ≈ +60 行 |
+| **新增** `ui/text/markdown/lazy.dart`（`ColumnLayout` + `WindowedLayout`） | 1 新文件 | ≈ 260 行 |
+| **改写** AST + 解析：`MdFold`（同行标题、嵌套、未配对退化） | `ast.dart`、`block_parser.dart` | ≈ +180 行 |
+| **改写** 渲染：折叠块（箭头 + 标题 + 块数 + `RowExpandStore`） | `render.dart`（新 renderer） | ≈ +140 行 |
+| **新增** `ui/text/markdown/html_subset.dart`（白名单解析 + 渲染） | 1 新文件 | ≈ 420 行 |
+| **新增** `ui/text/markdown/graph_view.dart`（`graph TD/LR` 分层布局 + CustomPaint） | 1 新文件 | ≈ 480 行 |
+| **新增/改** 测试：`markdown_lazy_test`(≈200) / `markdown_fold_test`(≈180) / `markdown_html_test`(≈170) / `markdown_graph_test`(≈160)；改 `markdown_parse_test`(182)、`markdown_metrics_test`(114) | 6 个测试 | ≈ +830 行 |
+
+**P6 总量**：实现 **14 个文件**（10 新 + 4 改）/ 测试 **6 个**
+≈ **新增 2230 行 / 删除 120 行 / 净 +2110 行**（含 ≈520 行是**搬移**而非新逻辑）。
+风险：**高**——这是全批**最大一期**，且 `MdBlockRenderer` 注册表要拆 `render.dart`
+（747 行里最核心的 508~747 段），拆错会影响**所有已有 markdown 渲染**。
+
+> 因此 P6 建议**再拆两刀**：
+> **P6a** = 注册表 + 懒渲染 + 折叠（3 新 + 6 搬移 + 3 测试 ≈ 净 +1200 行）；
+> **P6b** = HTML + 流程图（2 新 + 2 测试 ≈ 净 +900 行）。
+> P6a 是"重构 + 折叠"，P6b 是"纯增量能力"，风险面完全不同。
+
+---
+
+### P7｜渲染态编辑 + 交互按钮
+
+**实测现状**：
+
+| 文件 | 现有行数 | 关键点 |
+| --- | --- | --- |
+| `lib/ui/text/markdown/ast.dart` | **198** | 无 `sourceSpan`（**这是硬前置**） |
+| `lib/ui/text/markdown/render.dart` | 见 P6 | 块渲染 |
+| `lib/ui/widgets/file_viewer.dart` | **1810** | `saveFileContent(if_size)` 已有 |
+
+**改动清单**：
+
+| 动作 | 文件 | 规模 |
+| --- | --- | --- |
+| **改写** AST：每块加 `MdSourceSpan(offset, length, lineStart, lineEnd)` | `ast.dart` | ≈ +70 行 |
+| **改写** 解析：块扫描时记录区间（含 fold 嵌套区间） | `block_parser.dart` | ≈ +120 行 |
+| **改写** 渲染：块包裹"可双击进入编辑"（段落/标题/列表项/代码块） | `render.dart` | ≈ +200 行 |
+| **改写** 查看器：块区间替换 → `saveFileContent(if_size)` | `file_viewer.dart` | ≈ +130 行 |
+| **改写** 行内解析：`{{button:…}}` + 动作白名单 | `inline_parser.dart` | ≈ +90 行 |
+| **改写** 渲染：按钮渲染 + 三个动作 | `render.dart` | ≈ +80 行 |
+| **新增** 测试 `test/markdown_edit_test.dart` / `test/markdown_button_test.dart` | 2 新文件 | ≈ 340 行 |
+| **改** `markdown_parse_test`（区间断言） | 既有 | ≈ +40 行 |
+
+**P7 总量**：实现 **5 个文件**（5 改）/ 测试 **3 个**
+≈ **新增 1030 行 / 删除 40 行 / 净 +990 行**。
+风险：**高**——直接碰**保存语义**（写错会损坏用户文件），必须靠 `if_size` + 块区间双重校验。
+
+---
+
+## 3. 七期汇总（实测基线）
+
+| 期 | 实现文件（新+改） | 测试文件 | 新增 | 删除 | 净 | 跨仓 | 风险 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **P1** | 16（3+13） | 4（3+1） | 810 | 340 | **+470** | — | 低 |
+| **P2** | 5（2+3） | 4（2+2） | 480 | 100 | **+380** | — | 中 |
+| **P3** | 4（2+2） | 3（2+1） | 875 | 20 | **+855** | — | 中 |
+| **P4** | 5（1+4） | 2 | 1130 | 30 | **+1100** | **files** | 中高 |
+| **P5** | 8（1+7） | 5 | 1130 | 80 | **+1050** | **files? 否 / tree.agent 是** | 中高 |
+| **P6** | 14（10+4） | 6 | 2230 | 120 | **+2110** | — | 高 |
+| **P7** | 5（0+5） | 3 | 1030 | 40 | **+990** | — | 高 |
+| **合计** | **57**（含搬移拆分的 6 个） | **27** | **7685** | **730** | **+6955** | 2 个仓 | — |
+
+> 合计 ≈ **7.7k 新增行 / 0.7k 删除行**，参照物：本仓一次大型 UI 改造（`3c1147f`）是 **+1129/−676**。
+> 所以这整批相当于**约 7 次大型改造**的体量——这也是必须分期的原因，不能一次做完。
+
+**若 P6 再拆两刀**：P6a ≈ +1200（14→9 文件）、P6b ≈ +900（14→7 文件），
+七期变八期，单期最大体量从 2110 降到 1200 附近（与 P4/P5 持平）。
+
+---
+
+## 4. 期与期的依赖（不能乱序）
+
+```
+P1（菜单插座 W-4/5/6 + 三条）
+ └─ P2 依赖 W-4？否。P2 只依赖"没有"，可并行。
+ └─ P3 依赖 P1？（独立）查找条不需要菜单插座 ⇒ 可并行。
+ └─ P4 独立（files 插件 + TextSource），与 UI 各期不冲突。
+ └─ P5 依赖 P2 的 FileKind（内嵌卡要 kinds）+ P4？否（P5 不读分块）。
+ └─ P6 独立（markdown 内部），但 W-9 注册表建议在 P5 之前做？
+        ✗ 反过来：P5 加 MdEmbed 是在现有 switch 里加一个分支（1 处），
+          P6 再把 switch 拆注册表。若先 P6 后 P5，P5 只需"注册一行"。
+          权衡：先 P5 省事（+1 分支），后 P6 整体搬家一次到位。**推荐 P5 → P6**。
+ └─ P7 硬依赖 P6 的注册表与 AST 区间能力（sourceSpan 在 P7 内做，但块渲染要已拆表）。
+```
+
+**推荐顺序**：P1 → P2 → P3 → P4 → P5 → P6(a/b) → P7。
+**可并行**：P4 与 UI 各期完全独立（不同仓、不同文件），可由另一个人/另一个时间片并行推进。
+
+---
+
+## 5. 每期的"出包验收点"（真机，5 分钟能看完）
+
+| 期 | 最小验收动作 | 通过判据 |
+| --- | --- | --- |
+| P1 | 文件树右键一次、tab 右键一次、消息面板空白处右键一次 | 菜单**立刻**出现（≤120ms）、行高明显变矮、13 处观感一致、tab 有 10 条且分组 |
+| P2 | 树里点开 `a/b/c.txt` | 左边树自动展开到该文件并选中、滚到可见区；三套图标行为无变化 |
+| P3 | 点开一个 `.exe`；在 md 里按 Ctrl+F 搜一段 | 显示「二进制文件不支持查看」+ 三颗键；查找条命中计数正确、Esc 关闭 |
+| P4 | 打开一个 3 MB 的 `.log` / `.json` | 首帧 ≤300ms、滚动到底能看全篇、点编辑才拉全文 |
+| P5 | 发一条带 2 个附件的消息 → 切会话 → 切回；打开一个含 `[](docs/a.md)` 的 md | 附件卡仍在、点开能右栏打开；md 里出文件卡（图标/文件名/大小） |
+| P6 | 打开含 `<\|TreeFoldStart\|> 标题` 与 ```` ```mermaid ```` 的 md | 折叠块可展开收起；流程图画出方框箭头；HTML 标签渲染、`<script>` 不执行 |
+| P7 | 双击 md 预览里的一段文字改几个字 → 点别处 | 文件已保存（`if_size` 一致）、源码里只变那一处、不可编辑块给原因 |
