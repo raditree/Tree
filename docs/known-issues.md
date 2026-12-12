@@ -4016,3 +4016,79 @@ S1 的对照实验（`.self/sub/s1/logs/killbulk`，脚本 `s1_parent.dart` mode
 ```
 dart .tree/<agent>/.self/sub/s1/s1_parent.dart hold_bulk old 3 700 <输出目录>
 ```
+
+---
+
+## #74 UI 渲染语法清单跨插件传递：`自建广播站 + station.state` 这条路今天走不通（留给将来动站点协议时参考）
+
+**状态**：**已侦查，本期不采用**（2026-12-12）。UI 渲染语法清单改走"数据根文件"
+（UI 写 `<数据根>/config/ui_render_syntax.json`、`tree.agent` 读），见
+[architecture.md §8.1](architecture.md) 的提示词资产表。本条只登记**站点通道**的
+现状与阻塞点——将来若要给 UI → agent 开一条**动态**数据面，从这里起步。
+
+**为什么会有这条**：UI 渲染支持的 Markdown / LaTeX 语法，唯一真源在 UI 插件
+（`tree.ui.default` 的 `block_parser.dart` / `inline_parser.dart` / `latex_parser.dart`）。
+把它抄进 `tree.agent` 的提示词代码就是硬编码（渲染器一改就漂）。要"UI 留接口、
+agent 取用"，先得看清两边**各自被允许做什么**。
+
+### 三边通道的实测对照（2026-12-12 逐条核过源码）
+
+| 能力 | UI 插件（`runtime: ui`，WS） | stdio 插件（如 `tree.agent`） |
+| --- | --- | --- |
+| 下 `station/command` | ❌ 协议禁止（`docs/plugin-development.md` §6.5.2） | ✅ |
+| 订阅站点 | ⚠️ **只允许广播站**；中转/执行/收集一律拒（`station_ws_bridge.dart:722` 起） | ✅ |
+| 注册自建站 | ⚠️ **只允许 `kind=broadcast`**（`station_ws_bridge.dart:891` 起） | ✅ 任意 kind |
+| 触发自建站 | ✅ 只能触发**自己注册**的广播站（`station_ws_bridge.dart:1113` 起） | ✅ |
+| 申报 `plugin.capability.define` | ❌ 收集站对 WS 不可订阅 | ✅ |
+| 申报 REST 委派路由（`system.collect.api.routes`） | ❌ 同上 | ✅ |
+| 读写数据根文件 | ✅ `TREE_DATA_ROOT`（`ui_host.dart:103` 注入；`core_attachment.dart:31/88` 读取） | ✅ `AgentDataPaths.root` |
+| 调核心 REST | ✅ 有 `TREE_CORE_URL` + `TREE_CORE_TOKEN` | ❌ **hello 不给端口/token**（`plugin_host.dart:164-172` 只有 `protocol`/`core_version`/`plugin_id`/`resume_dump_id`） |
+
+### 想走的那条路（未采用）：UI 注册广播站，`config` 里带清单，agent 用 `station.state` 读
+
+```
+UI:  station/register {kind: 'broadcast', name: 'render_syntax', shared: true,
+                       allowed_plugins: ['tree.agent'],
+                       readme: '…', config: {blocks: [...], inlines: [...], latex: {...}}}
+agent: station/command('station.state', {station_id: 'plugin.tree.ui.default.broadcast.render_syntax'})
+       → 回包 station.config 里就是那份清单
+```
+
+**阻塞点（三处，都要动才成立）**：
+
+1. **UI 注册自建站时不带 scope**：`station_ws_bridge.dart:992-1001` 构造
+   `BroadcastStation(...)` 没有 `scope` 参数，于是站点的 `scope.team_id` 恒为空串
+   （`station_instance.dart:30` 的默认 `const StationScope()`）。
+2. **`station.state` 的可见性因此判负**：`plugin_bus.dart` 的 `_stationVisibleToTeam`
+   只在三种情况下放行——`builtin == true` / `subscribers_by_team` 含该 team /
+   `scope.team_id == team`。UI 自建站三条全不满足 ⇒ agent 查它会被回
+   「站点 X 不属于 team Y：插件自建站只对它的订阅者所在 team 可见」。
+3. **绕过办法只有"先订阅"**：agent 先 `station/subscribe` 到那个广播站（要
+   `shared: true` + `allowed_plugins` 放行），站点的 `subscribers_by_team` 才有该 team，
+   `station.state` 才读得到。但 `tree.agent` 今天**一个站都没订过**——要新接订阅通道
+   并处理 `station/request` 下行（`_kit` 只给了 `station/subscribe` 常量，没有订阅管理），
+   为一份静态清单引入"注册时序 + 订阅建立 + team 归属 + 下行处理"四个活动部件。
+
+### 将来真要打通，动的应该是协议层（按代价从低到高）
+
+1. **让 UI 的 `station/register` 接受 `scope`**（WS 桥补一个字段 + `BroadcastStation`
+   透传）：自建站从此能自证 team，`station.state` 立刻可用。改动面小、语义正。
+2. **或让 `_stationVisibleToTeam` 认 `allowed_plugins`**：被显式列入白名单的插件
+   视为可见（现在白名单只管"能不能订阅/触发"，不管"能不能看"）。
+3. **给 stdio 插件下发核心端点**（`plugin_host.dart` 的 hello 参数加
+   `core_url`/`core_token`）：插件就能直接 `GET /api/meta` 读聚合面。**代价最大**
+   （等于把核心 REST 面开给所有插件），除非有别的强需求，不建议。
+
+### 什么时候会真的需要它
+
+数据**动态**变化时——例如"用户刚在设置里关了公式渲染 / 切了 Markdown 方言"，
+需要 UI 主动推给 agent 并让提示词随之更新。静态清单（本期）用文件足够；
+动态面才值得上站点。
+
+### 参考
+
+- 侦查与三条路线对照：`docs/pluginization/` 待落档（方案稿在
+  `.tree/<agent>/.self/plan/recon-first-input-and-responses-prompts.md` §7）。
+- 站点可见性判据：`packages/tree_core/lib/src/plugin/plugin_bus.dart`
+  的 `_stationVisibleToTeam`（`station.state` 与 `station.list` 共用）。
+- 站点快照字段：`packages/tree_core/lib/src/plugin/station_instance.dart` 的 `describe()`。

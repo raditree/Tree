@@ -55,6 +55,9 @@ Flutter UI 进程（lib/）                     核心进程（packages/tree_cor
    [1..n] 历史 = 逐字重建的"实发那一份"（见 §4）
    [last] 本轮输入
    ```
+   > 身份段 / 系统架构段 / **UI 渲染能力段**（由 UI 插件申报，见下表）固定排在
+   > 工作空间基础段**之前**；UI 渲染能力段未预热 / UI 没申报时用一句"未声明"兜底，
+   > 不注入任何具体语法名。
 3. **工具循环**：请求 → 流式事件（thinking / text / tool_call / usage）→ 执行工具 → 把结果回灌 →
    下一跳。**没有轮次上限**，只有取消、出错或模型给出最终文本才结束。
 4. **下行与落库**：思考段 / 正文段 / 工具卡片各自独立成消息（`msg_start`/`msg_chunk`/`msg_end`），
@@ -148,7 +151,8 @@ agent spec」——没这个工具却给它索引，只会诱导它去调一个�
 | 提示词 | 源码（唯一真源） | 运行期落点 |
 | --- | --- | --- |
 | 默认系统提示词（`defaultSystemPromptSeed`） | settings/prompt_store.dart | 播种/重置时写入 `<工作空间>/.self/system_prompt.md`，再作为**全局基础段**注入（`systemPromptFileProvider`，2026-11-29 接线）；当轮生效的个人提示词仍以 `agent.system_prompt` 为准（UI「agent 配置 → 系统提示词」）。**基础段不承载 Spec 口径**（用户 2026-11-29：90% 场景不挂规范），出厂旧模板（含 `## Spec 维护` / `spec select`）在首次预热时自动换成新模板并备份 `.bak.<n>` |
-| 系统提示词拼装顺序（`systemPromptWithWorkspace`） | agent/workspace_prompt.dart | 身份段 + 系统架构段 + **全局基础段**（`.self/system_prompt.md`）+ agent 自己的 `system_prompt` + 工作空间软约束 + Spec 索引 + 已选 Spec 全文 + **记忆段**（AGENT-MEM M4：L0/L1/L2 得分注入，只在快照重建时刷新）。后四段各有 provider 闸门：基础段未预热不注入、Spec 两段要求工具表里有 `spec`、记忆段未预热不注入 |
+| 系统提示词拼装顺序（`systemPromptWithWorkspace`） | agent/workspace_prompt.dart | 身份段 + 系统架构段 + **UI 渲染能力段** + **全局基础段**（`.self/system_prompt.md`）+ agent 自己的 `system_prompt` + 工作空间软约束 + Spec 索引 + 已选 Spec 全文 + **记忆段**（AGENT-MEM M4：L0/L1/L2 得分注入，只在快照重建时刷新）。各段各有 provider 闸门：基础段未预热不注入、Spec 两段要求工具表里有 `spec`、记忆段未预热不注入 |
+| **UI 渲染能力清单**（跨插件契约：UI 申报 → agent 读） | UI 侧 `plugins/tree.ui.default/lib/ui/text/render_syntax.dart`；agent 侧 `plugins/tree.agent/lib/src/agent/ui_syntax_prompt.dart` | UI 启动时把"界面认哪些 Markdown / LaTeX 写法"原子写到 `<数据根>/config/ui_render_syntax.json`（**内容没变就不写**）；agent 在 `promptStatePrewarm` 里读它拼成 `## UI 渲染支持的语法` 段。**agent 侧不维护任何语法清单**——渲染器在 UI 里，抄一份必然漂。UI 侧用 `switch` 穷举 `MdBlock`/`MdInline`/`LatexNode` 保证 AST 新增类型必须登记（否则编译不过）；两侧字段名/版本号由 `test/ui_syntax_prompt_test.dart` 直接比对 UI 源码钉住。文件缺失 / 版本不认识 ⇒ 一句"未声明"兜底（不猜语法名） |
 | 内置 Spec 模板（`kBuiltinSpecs` / `kBuiltinSpecTexts`：general-task / hard-task / team-meeting / plugin-creator + 四条共享的「第 0 步」） | spec/builtin_specs.dart | `.tree/<agent_id>/.self/spec/<id>.md`——**核心管理的快照**：模板内容变了就刷新（旧副本备份成 `<id>.md.bak.<n>`），副本 `version` 高于模板则保留不动 |
 | 插件开发指南（模型读的协议口径） | [plugin-development.md](plugin-development.md) | 选中 `plugin-creator` 规范时播种到 `.self/docs/plugin-development.md`（spec/builtin_spec_assets.dart + [plugin/plugin_guide.dart](../packages/tree_core/lib/src/plugin/plugin_guide.dart)） |
 | 附件说明片段（`attachmentPrompt`） | agent/attachment_prompt.dart | 拼进 user 消息的附件路径说明；生成与压缩估算**共用同一份**（逐字一致） |
