@@ -96,6 +96,18 @@ class FileTreeReveal extends ChangeNotifier {
 验收判据（可执行）：打开 `a/b/c.txt` 后 `_expanded` ⊇ `{a, a/b}`、`_selectedPath == 'a/b/c.txt'`、
 该行在初始视口内（`pixels` 落在 `[top, bottom]` 内），且**不产生重复 `_loadDir`**（用计数器）。
 
+> **P2 落地记录（2026-12-13）**：已实现并出包验收，落点与上面的设计一致，三处按实测补正：
+> ① **签名是命名参数**（`request({required workspaceId, required path})`），不是位置参数——本仓
+> 既有广播通道（`FileOpenRequest` / `TerminalToggleRequest`）都是命名参数，别为了一段伪代码破例；
+> ② **同路径重复请求也自增 revision**（不做同路径去重）：树可能已经被用户收起来或滚走了，
+> "再定位一次"必须能生效；
+> ③ **树比请求后挂载时首帧补认一次**（`initState` 的 `addPostFrameCallback` 里再调一次
+> `_onRevealRequested`）——右栏第一次打开文件窗就是这个顺序，不补认第一次会哑火。
+> 另外 `_openFile` 这一发对"从树里点开文件"是**幂等**的（树本来已展开、已选中），
+> 一致性优先于省一次广播：否则 `_openFile` 要长出一个"这次是谁打开的"入参，而调用方有四五处。
+> 钉子用例：`test/file_tree_reveal_test.dart`（通道 + 树落地，10 条）与
+> `test/file_panel_reveal_test.dart`（面板级接线：`_openFile` / `FileOpenRequest` / tab 菜单，4 条）。
+
 ### 3. A3｜大文件懒加载（用户 2026-12-07 拍板：**改 files 插件**）
 
 **协议（files 插件，向后兼容的纯增量）**

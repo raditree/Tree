@@ -15,6 +15,43 @@
 > 下面的 `### Added` / `Changed` / `Fixed` / `Docs` 是**首个版本（从零重写）的总览**：
 > 断言上百条无法逐条列举，保留总览形态，不再往里加条目。
 
+## [1.0.25+1] — 2026-12-13
+
+> 本版 = 桌面 `v1.0.25+1` / UI `1.0.40+1`（P2：文件树跟随 + 分类收口）。核心与其它插件无行为变化。
+> 溯源见 [docs/tmarkdown-and-file-explorer-recon.md](docs/tmarkdown-and-file-explorer-recon.md)
+> 主索引与 [分册 F](docs/tmarkdown/F-phasing.md) 的 P2 段 / [分册 C](docs/tmarkdown/C-file-explorer.md) §2。
+
+### 断言变化（新增 / 修改的 README 不变量）
+
+- **文件种类只有一个家：`FileKind`（插座①），扩展名表全站一份**
+  （**新增** `plugins/tree.ui.default/lib/README.md` 不变量 40 +
+  `plugins/tree.ui.default/lib/ui/services/file_kind.dart`）：
+  ① 收口前查看器有私有 `enum _FileType` + 5 张 `const List`、树图标有 3 张 `Set`、
+  files 插件还有自己一份——**三份表已经漂了**（`.mdx` 树里算 Markdown、查看器里算未知文本）；
+  现在 `FileKind` / `fileKindOf(path)` 是唯一判定，查看器与树图标都只做**投影**；
+  ② 判定顺序：目录 → 位图 → SVG → 其它图片 → PDF → Office → 压缩包 → Markdown → 纯文本 →
+  音视频 → 源码（复用 `languageForPath`，不抄第二张源码表）→ `unknown`；无扩展名与 `.` 开头的
+  隐藏文件一律 `unknown`（不猜）；③ **降级契约**：解析不出就是 `unknown`，调用方走"当文本看"的
+  既有分支，不返回 null；④ 能力谓词（`canEdit` / `canPreview` / `hasThumbnail` / `isBinaryKind`）
+  的口径是**今天的行为**——`canEdit` 为假的恰好是 image / pdf / office 三类，与不变量 12 的类型闸门逐条对齐；
+  P3 给「二进制文件不支持查看」卡时这些取值才翻成 false。
+- **打开文件时树自动展开并选中它（插座⑥ `FileTreeReveal`）**
+  （**新增**同上不变量 16⑫，`test/file_tree_reveal_test.dart` / `test/file_panel_reveal_test.dart` 钉住）：
+  树的展开状态 / 已加载目录 / 选中项 / 滚动位置全是私有态，所以调用方（`FilePanel._openFile`、
+  `FileOpenRequest` 认领之后、tab 右键的「在树中定位」）只广播"要看哪个文件的树"，由树自己
+  逐级展开父目录（每级 `await`，**失败就停在那一级**并给可读原因）、选中、按 `itemExtent` 精算着
+  滚进视口。三条硬口径：`workspaceId` 不匹配**静默忽略**、**不重复 `_loadDir`**、
+  树**比请求后挂载**时首帧后补认一次。**不自动把树叫回来**（面板太窄时树本来就显示不出来，
+  悄悄拉出来会挤掉查看器）。
+- **tab 右键菜单 ③ 磁盘组新增「在树中定位」**（**修改**同上不变量 16⑩ 的四组清单）：
+  它是面板内的动作（树就是本窗左侧那一格），所以不做置灰判定；面板太窄时树被收起，
+  点它只是"没显示出来"，不是"这文件不能定位"。
+
+### 行为变更（不是重构）
+
+- **`.mdx` 在查看器里从"未知文本"变成 Markdown**：三表合一取事实口径（树里一直是 Markdown），
+  ⇒ 查看器里对 `.mdx` 多出"预览 / 源码"切换。合并前的偏差本身就是漂移，不是有意的口径。
+
 ## [1.0.24+1] — 2026-12-13
 
 > 本版 = 桌面 `v1.0.24+1` / UI `1.0.39+1`（P1：右键菜单换代）。核心与其它插件无行为变化。
