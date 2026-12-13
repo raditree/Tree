@@ -4254,10 +4254,23 @@ chat 会带明文 `reasoning_content`、responses 不带 ⇒ 同样的本地上�
 
 ### 遗留
 
-- 本次修复后**增量对这个模型永久停用**（这才是正确行为），输入回到单线增长；
-  若换成**原生 Responses 模型**（`gpt-6-luna` / `grok-4.x` / `muse-spark-*`），
-  `if_response_chain` 才能真正生效。
+- **试错粒度是「每会话一次」，不是「永久停用」**（2026-12-13 用户拍板，此处更正）：
+  `UnsupportedResponseChain` 命中后调用 `ResponseChain.disable()`，而 `available` 是
+  **实例**字段、实例由 `LlmAgentEngine._responseChains` 按 `agentId|sessionId` 存
+  ⇒ 一次失败只停用**本会话**；别的会话（含之后新建的）拿到的是一条全新链，
+  `available` 重新从 true 开始，于是**每个会话都会在开始时试一次**增量。
+  代价＝每会话一次 400 往返（被拒请求**不产生 usage**），换来"端点将来支持了 /
+  换成原生 Responses 模型"能立刻被新会话用上，无需重启。
+  支撑细节：`checkpoint()` 里 `if (!available) { clear(); return; }` ⇒ 停用后即使
+  全量跳成功返回新 `responseId` 也**不会重建链**，"之后全走全量"才成立。
+  ⚠️ 前提是链类错误能到达 `LlmSession`（见上文第 2 条：`FallbackLlmTransport` 必须
+  透传而不回退 chat），否则会退化成"每两跳试一次"。
+  门禁：`test/llm_chain_trial_scope_test.dart`（4 条：新会话默认可试 / 只停用本会话 /
+  停用后本会话不再带 id / 试错对用户无感）。
 - 该端点是否**部分模型**支持原生 Responses，只核对了模型目录的 `api`/`recommended_api` 字段，
   未逐个实测。
+- **真机未验证「每会话试一次」**：当前配置 `if_response_chain` 已被用户关闭，链压根不建
+  （实测 08:05 之后 26 个请求、增量 0、回退 0）。要验证需临时打开该开关跑一轮，
+  期望看到：会话首个增量跳出现 `拒绝响应链` + `已停用增量上下文`，其后该会话全是 `链=full`。
 - 「chat 回退导致上下文翻倍」这条仍值得单独优化：模型 `thinking` 开着时，
   chat 路径会把整份历史思考重发（known-issues #1 的老代价），与本次的链问题相互独立。
