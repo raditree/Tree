@@ -25,8 +25,8 @@
 
 | # | 需求 | 现状 | 证据 |
 | --- | --- | --- | --- |
-| B1 | `[]()` 渲染成矩形卡：左类型标识 / 右文件名 / 下文件大小；点击右栏打开；音频给时长、图片给缩略图、视频给封面；行高 2~5 倍 | `[](href)` 是可点文本（工作区路径 → 右栏）；**没有**卡片形态 | `MdLink` 分支 [render.dart:446-470](../../../plugins/tree.ui.default/lib/ui/text/markdown/render.dart#L446)，点击落点 `_linkPath` + `FileOpenRequest` |
-| B2 | `![]()` 渲染（图片、媒体） | 只显示 alt 文本，**不加载图片** | [render.dart:448-453](../../../plugins/tree.ui.default/lib/ui/text/markdown/render.dart#L448)；解析侧已产出 `image: true`（[inline_parser.dart:116](../../../plugins/tree.ui.default/lib/ui/text/markdown/inline_parser.dart#L116)） |
+| B1 | `[]()` 渲染成矩形卡：左类型标识 / 右文件名 / 下文件大小；点击右栏打开；音频给时长、图片给缩略图、视频给封面；行高 2~5 倍 | **已落地（P5，2026-12-13）**：`MdEmbed` + `MdEmbedCard` 三档高度（2 / 3 / 4 行）、点击走 `FileOpenRequest`、音频 `mm:ss`、视频封面 + 播放角标 | `lib/ui/text/markdown/embed_card.dart`；判据 `embed_path.dart`；`test/markdown_embed_test.dart`（23 条） |
+| B2 | `![]()` 渲染（图片、媒体） | **已落地（P5）**：工作区路径出缩略图 / 封面；外部 URL 仍是"只显示 alt 文本"（不联网） | 同上；`test/markdown_embed_test.dart` 的 parser 与 widget 两组 |
 | B3 | 自研懒渲染 | 全文一次解析（记忆化 48 条）+ 一次铺全部块 | `parseMarkdownMemo` [block_parser.dart:74](../../../plugins/tree.ui.default/lib/ui/text/markdown/block_parser.dart#L74)；`buildMdBlocks` 一次返回全部 widget（[render.dart:246](../../../plugins/tree.ui.default/lib/ui/text/markdown/render.dart#L246)） |
 | B4 | 流程图渲染 | 无 | — |
 | B5 | 内嵌媒体文件渲染 | 无（连图片都没有） | — |
@@ -40,7 +40,7 @@
 
 | # | 需求 | 现状 | 证据 |
 | --- | --- | --- | --- |
-| C1 | 用户消息中带的文件持久化显示（用自研内嵌文件） | 临时卡片；刷新/切会话即消失 | 卡片 [message_cards.dart:430-470](../../../plugins/tree.ui.default/lib/ui/widgets/message_cards.dart#L430)；显示行 `'attachments': null`（[conversation_db.dart:543](../../../plugins/tree.agent/lib/src/store/conversation_db.dart#L543)） |
+| C1 | 用户消息中带的文件持久化显示（用自研内嵌文件） | **已落地（P5）**：`tree.agent` 把附件摘要（`name`/`size`/`type`/`path` 四键，不含内容）写进显示行 + 老库回填；UI 侧附件卡改成同一个 `MdEmbedCard` | `plugins/tree.agent` 的 `conversation_db.dart`（`attachmentSummaries` / `backfillPreviews` / `displayRowToJson`）；`test/attachment_persist_test.dart` + tree.agent 的 `conversation_db_test.dart` |
 | C2 | 进一步用自研 TMarkdown 渲染替代 | 消息正文**已经**是 `MarkdownText` | [message_cards.dart:401](../../../plugins/tree.ui.default/lib/ui/widgets/message_cards.dart#L401) |
 
 > C2 的实际含义要澄清：对话页正文**已换**，剩下的是「附件卡」与「提问题面」两处还没进引擎（D4）。

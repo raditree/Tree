@@ -273,6 +273,37 @@
 风险：**中高**——`media_probe` 是自研二进制解析（时长/封面），fixture 不好造假；
 且要保证"拿不到媒体信息就退化成文件卡"的三级降级真的走得通。
 
+> **P5 落地记录（2026-12-13，已出包验收）**——估算与实际的偏差：
+>
+> | 项 | 估算 | 实际 | 偏差原因 |
+> | --- | --- | --- | --- |
+> | 实现文件 | 8（6 UI + 1 新 + 1 tree.agent） | **11（6 新 + 5 改）** | 多出 `embed_path.dart`（"这个 href 是不是工作区文件"的判据有三个消费者，见主索引 §1 反补丁纪律）与 `file_meta_cache.dart`（目录列举缓存：5 张附件卡各发一次 `content` 只为取 size 是纯浪费） |
+> | 测试文件 | 5 | **3 新 + 3 改** | 新增 `markdown_embed_test`(23) / `media_probe_test`(16) / `attachment_persist_test`(8)；改的 3 个是**行为变更的连带**（见下） |
+> | `media_probe.dart` | ≈420 | **≈600** | 多出**字节还原**（`mediaBytesOf`）与 wav/flac 的小端/位字段分支；mp3 的 ID3 跳过与 Xing/VBRI 双路也比估的多 |
+> | `embed_card.dart` | 并入 `render.dart` 的 ≈260 | **≈400（独立文件）** | 独立成文件是为了让 `metrics.dart` 能 import 同一个拆分函数（`splitEmbedRuns`）；塞进 `render.dart` 会形成 metrics↔render 的环 |
+> | `render.dart` | ≈+260 | **≈+150** | 只加"拆分 + 铺列 + 卡/文本降级"，卡本身在独立文件里 |
+> | `message_cards.dart` | ≈净 −40 | **≈净 −55** | 临时卡片（含 `_formatSize`）整个删掉，改为把附件元数据投影成 `MdEmbedCard` |
+> | tree.agent | ≈+55 | **+98** | 多出"脏形状容错"（sembast 读回 `Object?`，一条脏行抛出去就是整个分页端点 500）与回填的"缺"判据 |
+>
+> **落地时发现并写进代码注释的四个坑**（P6 起照抄结论）：
+> ① **结构指纹必须带档位**：段落原本只记字符数，`[](docs/a.md)`（3 行卡）与
+> `[](docs/README)`（2 行紧凑卡）指纹同为 `p0.` ⇒ 高度缓存碰撞、第二条拿到第一条的高度
+> （实测 43.4 vs 65.1）。这是 `markdown_embed_test` 的标尺一致性用例抓出来的；
+> ② **卡不能塞进 `WidgetSpan`**：它比一行高，会让行高、基线、跨行框选一起错。
+> 正确做法是把段落拆成"文字段 / 卡"交替铺进 `Column`（`SelectionArea` 仍认整棵子树，
+> 所以选区照样连续）；
+> ③ **`content` 端点对非图片回的是文本**（utf8 成功就文本、失败退 latin1），
+> 所以媒体探测要先把它**逐字节还原**：`base64` 直接解，否则 `latin1.encode`
+> （字符码点 ≤0xFF 时是精确逆运算）；含多字节字符会抛 ⇒ 明确放弃，不做"差不多"；
+> ④ **字节序别混用**：RIFF/WAV 是小端，mp4 box 与 FLAC 位字段是大端。
+> 第一版 wav 用大端读 `byteRate` ⇒ 一律返回 null（`media_probe_test` 直接抓到）。
+>
+> **两条行为变更**（不是回归，按新口径改了断言）：
+> - `![alt](工作区路径)` 从"只显示 alt 文本"变成**内嵌预览**（图片出缩略图 / 视频出封面）。
+>   外部 URL 仍是老形态。`markdown_parse_test` 与 `render_syntax_test` 的写法表随之更新；
+> - 渲染能力清单（`render_syntax.dart`，模型照着它写）新增两条 `[](docs/a.md)` /
+>   `![](a.png)`，并删掉旧的"图片只显示 alt 文本"。
+
 ---
 
 ### P6｜文档能力（折叠 / 懒渲染 / HTML / 流程图）
