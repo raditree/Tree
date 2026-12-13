@@ -95,17 +95,35 @@ flac（`STREAMINFO`）、m4a（`moov/mvhd`）、ogg（末页 granule）。全是
   与中栏折叠组同一份），key = `structureKey + 块路径`（依赖 S2 的源码区间）；
 - 默认**展开**（可折叠内容多半是模型想让人看的重点），`MdStyles` 里给一个"超过 N 块默认收起"的档（D12=20）。
 
-### 5. B4/B6｜流程图与 HTML（按默认口径定稿）
+### 5. B4/B6｜流程图与 HTML（2026-12-13 用户拍板：HTML 改走 webview）
+
+> **口径变更**：本册初稿（2026-12-07）写的是「HTML 不引 webview、白名单子集自绘」。
+> 用户 2026-12-13 明确要求「引 webview」，并补充「正文裸 HTML 与 ```` ```html ```` 围栏
+> 两者都要」。下面按**新口径**写；主索引的 D7′ 是权威记录。
 
 - **流程图**：不引 mermaid（无 Dart 实现，引 JS 引擎 = 引一个运行时）。
-  自研 `graph TD|LR` 子集：`A[文字] --> B`、`A -->|标签| B`、节点形状 `[]`（矩形）/ `()`（圆角）/ `{}`（菱形）；
-  布局 = 分层（按最长路径定层，同层均分）+ 直线/折线连接 + 节点内文字自动折行；
-  **不支持** subgraph / classDef / 时序图 / 类图 / 状态图 —— 遇到未知语法**整块退化成代码块**（原文可见）。
-  超过 60 节点或层数 > 8 ⇒ 退化成代码块（宁可不画，不画错）。
-- **HTML**：**不引 webview**。白名单子集渲染：`p / br / b / strong / i / em / u / s / del / code / pre /
-  ul / ol / li / blockquote / hr / h1~h6 / table / tr / td / th / img(src 仅工作区内) / a(href 仅工作区内)`；
-  **不进白名单的标签**：整段退化成代码块（不静默丢内容）；**永不执行脚本、不加载远程资源、不解析 `style`**；
-  行内 HTML 与块级 HTML 都走同一条白名单（`<div>` 这类块容器按"其子内容依次渲染"处理，不透明壳不保留）。
+  自研 `graph`/`flowchart` 的 `TD`/`TB`/`LR`/`RL` 子集：`A[文字] --> B`、
+  `A -->|标签| B`、节点形状 `[]`（矩形）/ `()`（圆角）/ `{}`（菱形）；
+  布局 = 最长路径分层（同层按原文顺序均分）+ 折线连接 + 节点文字自动折行；
+  **不支持** subgraph / classDef / 时序图 / 类图 / 状态图 / 一行两个箭头 —— 遇到未知语法
+  **整块退化成代码块**（原文可见）。超过 60 节点 / 层数 > 8 / 成环 ⇒ 同样退化
+  （宁可不画，不画错）。实现：`graph_parse.dart`（解析，带记忆化）+ `graph_view.dart`
+  （CustomPaint 自绘），零新依赖。
+- **HTML**：**引 webview**（`webview_windows` 0.4.0，Edge WebView2 合成成 Flutter
+  `Texture`，所以能和别的 widget 一起滚动、不会被覆盖）。
+  输入来源**两条都要**：正文裸 HTML 块 + ```` ```html ```` 围栏。
+  白名单子集：`p / br / hr / div / span / b / strong / i / em / u / s / del / code / pre /
+  blockquote / ul / ol / li / h1~h6 / table / thead / tbody / tr / th / td / caption /
+  img / a`；属性按标签白名单（`img` 只放 src/alt/width/height，`a` 只放 href 且**不保留**）。
+  **白名单外 / 危险标签（script/style/iframe/object/embed/form/svg/video…）⇒ 整块退化成
+  代码块**（不静默丢内容）。
+  安全四层（因为**该包没有 JS 开关、也没有导航拦截 API**，不能只靠一层）：
+  ① 白名单净化（`html_sanitize.dart`）；② 注入 CSP（`default-src 'none'`、
+  `script-src 'none'`、object/frame/media/form-action 全 none，只放开 `img-src data: file:`）；
+  ③ `permissionRequested` 恒 deny；④ `setPopupWindowPolicy(deny)`。
+  另：不注册 JS channel、不放远程资源（远程 `img` 在净化阶段剥成 alt 文字）。
+  **降级**：WebView2 运行时缺失 / 初始化失败 / 超时 ⇒ 就地换成代码块 + 一行原因，
+  **绝不画空白框**。构建要求：webview 包需要 VS2022（C++23）。
 
 ### 6. B7/B8/B9｜渲染态编辑、交互按钮、全站替换
 

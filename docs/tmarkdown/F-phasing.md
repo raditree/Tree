@@ -311,6 +311,27 @@
 > **P6b** = HTML + 流程图（2 新 + 2 测试 ≈ 净 +900 行）。
 > P6a 是"重构 + 折叠"，P6b 是"纯增量能力"，风险面完全不同。
 
+> **P6b 已落地（2026-12-13，插件仓 `6617c68`）**，实际与上表的估算有四处偏差，记在这里
+> 免得后来人拿上表对账时以为漏做了：
+> 1. **HTML 走 webview**（用户 2026-12-13 拍板，推翻原 D7「不引 webview」）。因此多出
+>    一项**工具链前提**：`webview_flutter_windows` 要求 C++23，**VS2019 的 MSVC 19.29
+>    编不过**（`target_compile_features(cxx_std_23) is not known`），构建机必须装
+>    VS2022（实测 17.14 / MSVC 19.44 可用）。这条不是代码改动，但不写进文档就会在
+>    换机器时撞墙。
+> 2. **流程图语法收窄到 ```` ```mermaid ```` 围栏**（只认 `graph`/`flowchart` 的
+>    TD/TB/LR/RL 子集），不是"裸 `graph TD` 文本块"。
+> 3. **不新增 AST 节点**：HTML 与流程图在 AST 里仍是 `MdCodeBlock`，靠围栏 info 由
+>    `registry.dart` 的 `MdFenceSpecializer` 分派 ⇒ **解析层零改动**，`MdHtml`/`MdGraph`
+>    两个设想的节点类型没做（也就不需要动 `ast.dart` / `block_parser.dart`）。
+> 4. **注册表落点是"先查表、查不到落到内建 switch"**，不是把 8 分支整体拆成 8 个文件。
+>    搬移那 520 行仍是 P6a 的活——本期只保证"加新能力不用碰那两个大文件"。
+>
+> 实际产物（8 个新文件 / +2483 行 / 3 个测试 51 用例）：`registry.dart`、`html_sanitize.dart`、
+> `html_block_view.dart`、`graph_parse.dart`、`graph_view.dart` + 三个测试；
+> `render.dart` / `metrics.dart` 只有少量接线（那两个文件当时正被 P5 改动交织，
+> 未随本提交）。
+
+
 ---
 
 ### P7｜渲染态编辑 + 交互按钮
