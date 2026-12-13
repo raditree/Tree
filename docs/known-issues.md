@@ -4254,7 +4254,7 @@ chat 会带明文 `reasoning_content`、responses 不带 ⇒ 同样的本地上�
 
 ### 遗留
 
-- **试错粒度是「每会话一次」，不是「永久停用」**（2026-12-13 用户拍板，此处更正）：
+- **试错粒度是「每会话一次 + 重启后不再试」**（2026-12-13 用户拍板，此处更正）：
   `UnsupportedResponseChain` 命中后调用 `ResponseChain.disable()`，而 `available` 是
   **实例**字段、实例由 `LlmAgentEngine._responseChains` 按 `agentId|sessionId` 存
   ⇒ 一次失败只停用**本会话**；别的会话（含之后新建的）拿到的是一条全新链，
@@ -4265,8 +4265,16 @@ chat 会带明文 `reasoning_content`、responses 不带 ⇒ 同样的本地上�
   全量跳成功返回新 `responseId` 也**不会重建链**，"之后全走全量"才成立。
   ⚠️ 前提是链类错误能到达 `LlmSession`（见上文第 2 条：`FallbackLlmTransport` 必须
   透传而不回退 chat），否则会退化成"每两跳试一次"。
-  门禁：`test/llm_chain_trial_scope_test.dart`（4 条：新会话默认可试 / 只停用本会话 /
-  停用后本会话不再带 id / 试错对用户无感）。
+- **重启后不再试（必须落盘）**：用户随后补的边界。理由是成本结构完全不同——
+  会话内首次试错时上下文刚起步（几千字符），而**重启后续跑**可能已经很长：
+  实测 `ses_1797090595078_2332b9_7e2` 第 5 世首跳就是 **1,422,035 字符**
+  （≈49 万 token），这一次被拒与新建会话差两个数量级。
+  实现：`ChainUnsupportedMark`（`<data>/<agent>/<session>/chain_unsupported.json`，
+  记 `model_key` + `at`）。`disable()` 时写盘；引擎建链时先查盘，命中 ⇒ 直接
+  `disable()` 并发全量。按 `modelKey`（`modelId|baseUrl`）比对，换原生 Responses 模型
+  就重新获得试错机会；坏文件/空文件一律当未标记（宁可多试一次，不因读盘问题永久关掉能力）。
+  门禁：`test/chain_unsupported_mark_test.dart`（6 条）+ `llm_agent_engine_test.dart`
+  两条端到端（标记命中⇒首跳全量；modelKey 不同⇒仍试增量）+ `llm_chain_trial_scope_test.dart`（4 条）。
 - 该端点是否**部分模型**支持原生 Responses，只核对了模型目录的 `api`/`recommended_api` 字段，
   未逐个实测。
 - **真机未验证「每会话试一次」**：当前配置 `if_response_chain` 已被用户关闭，链压根不建
