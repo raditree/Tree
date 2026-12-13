@@ -4111,19 +4111,94 @@ agent: station/command('station.state', {station_id: 'plugin.tree.ui.default.bro
 
 同一 agent 的另一个会话（`ses_1797068548896_ec82f9_1`，差额约 10 万）逐条同构 ⇒ 机制性，与内容无关。
 
-### 根因（两件事，必须分开说）
+### 根因（2026-12-13 更正：此前两条都不完整，第 1 条是错的）
 
-1. **两档的成因**＝`previous_response_id` 增量链的状态差异（`if_response_chain: true`，
-   模型 `go/deepseek-v4.1-flash`）。`LlmSession.run` 每跳重新判定
-   `chaining = chain.active && messages.length > coveredCount && chain.matches(messages)`：
-   成立则只发 `messages.sublist(inputStart)`；一旦链被清（压缩 / handover / 中转点改写 /
-   换模型）就 **`inputStart=0` ⇒ 发全量**。全量跳 = 端点侧"整份上下文"的 token，增量跳 =
-   服务端上下文 + 少量新增 —— 这就是那两个数的来源。
+> ⚠️ **本节已作废，看下方「2026-12-13 真根因」**。原判断"大档=全量重发、小档=增量窗口"
+> 只解释了"两个数不同"，没解释"为什么会交替"；而且把成因归给"压缩 / handover 清链"
+> 是错的——现场没有任何压缩/裁剪日志，真正原因是**端点根本不支持增量**。
+
+1. ~~两档的成因＝增量链的状态差异~~（错，见下）
 2. **"为什么查不出到底是哪一种"**＝**这条日志从来没落过盘**。`llm_session.dart` 里那行
    `请求已发出：… 增量=…（previous_response_id=…）` 是为"会话失声"专门加的，但
    `agent_runtime.dart` 构造 `LlmAgentEngine` 时**没传 `log:`**，于是引擎与会话里
    所有 `log?.call(...)` 全静默（同批失踪的还有"previous_response_id 已失效，退回全量重试"、
    "上下文超出预算，已裁掉最早的 N 条"、"token_scale 已刷新"）。排查时只能靠 `usage.jsonl` 反推。
+
+### 2026-12-13 真根因：端点结构性不支持 `previous_response_id`，而代码认不出、永不认输
+
+**用户追问点破的方向是对的**（"增量链不会把全量上下文给打进去了吧"）——问题不在计费口径，
+而在**那条"增量"请求压根没成功**，它被回退层改成了 **chat** 重放，而两种协议发的字节不同。
+
+#### 证据 1：端点明确拒绝，且是全部回退的唯一原因
+
+```
+responses 端点失败，回退 chat/completions：HTTP 400
+{"type":"error","error":{"type":"invalid_request_error",
+ "message":"previous_response_id: requires a native Responses target;
+            portable routing requires the full conversation in input"}}
+```
+
+统计（同一进程日志）：**增量请求 14 次 / 全量请求 15 次 / 回退 chat 14 次**，该文案出现 14 次
+（`Group-Object` 后只有一个变体）⇒ **每一次增量都被拒，一次都没成功过**。
+
+#### 证据 2：逐跳交替时序（07:24–07:29，连续 6 个周期）
+
+```
+07:24:41  turn=0  链=full    → responses 成功，返回 resp_xxx
+07:25:43  turn=1  链=增量     → 400 拒绝
+07:25:43          ── 回退 chat（发全量）→ 成功，但 chat 不带 responseId
+07:26:39  turn=2  链=full    → 链已空，发全量 → responses 成功，返回新 resp_xxx
+07:27:01  turn=3  链=增量     → 400 拒绝
+07:27:01          ── 回退 chat（发全量）
+07:27:22  turn=4  链=full   ...
+```
+
+#### 证据 3：为什么链从不停用
+
+| 判定 | 作用 | 命中本文案 |
+| --- | --- | --- |
+| `looksLikePreviousResponseNotFound` | 清链、退回全量重试一次 | ✅ 命中 |
+| `looksLikeUnsupportedResponseChain` | `chain.disable()` 永久停用 | ❌ **不命中**（只认 `unsupported`/`unknown`/`not support` 等词） |
+
+更关键的是：走 `FallbackLlmTransport` 时这条 400 **根本到不了 `LlmSession`**
+——回退包装先捕获、改用 chat 重放，于是 `disable()` 永远没机会被调用。
+⇒ 每次失败都被"清链 + 回退"消化掉，`available` 恒为 true，**每两跳重犯一次**。
+
+#### 证据 4：模型目录（为什么这是结构性不可能）
+
+`https://opencode.ai/zen/go/v1/models` 里 `deepseek-v4.1-flash` 的原文：
+
+```json
+"api": {"chat-completions": {"compatibility": {"reasoning_field": "reasoning_content"}, ...}},
+"recommended_api": "chat-completions"
+```
+
+对比原生 Responses 模型（`gpt-6-luna` / `grok-4.x` / `muse-spark-*`）：
+
+```json
+"api": {"responses": {...}}, "recommended_api": "responses"
+```
+
+⇒ deepseek 在 Go 网关里**没有原生 `/responses` 车道**，它的 `/responses` 请求只能被
+**翻译**成 chat/completions 转发；翻译路由承载不了服务端响应链，故 `previous_response_id`
+在这个模型上**永远不可能成功**。这也正是报错文案 "requires a native Responses target" 的含义。
+
+#### 证据 5：两个数差近一倍的真因（更正）
+
+**不是**"增量请求把服务端已存上下文计入了 input"（那个请求根本没成功，`cached` 为空即证）。
+真相是两跳走了**两种协议**，而它们对思考正文的处理相反：
+
+| | responses（`链=full` 那跳） | chat 回退（`链=增量` 那跳实际走的） |
+| --- | --- | --- |
+| 思考正文 | `_inputItems` **不输出** `reasoning_content`（注释写明：Responses 用加密 reasoning item，明文回传会 400） | `toWire()` **输出** `reasoning_content`（`thinkingTurn` 为真，键恒在） |
+| 历史思考量 | 不计入 | **每跳全量重发** |
+
+该会话上下文按 kind 拆：`thinking` 占 **137 万字符（≈47 万 token）**，几乎与 tool 结果同量级
+⇒ chat 那跳（~40 万）≈ responses 那跳（~19 万）× 2。这正对应 known-issues #1 早就记过的代价
+「回传会把思考每轮重发（现场会话 ≈ +173k 输入 token）」。
+
+也顺带解释了 12 日那个"差额从 2 万一路涨到 35.7 万"：思考正文只增不减地累积，
+chat 前缀因此比 responses 前缀涨得更快。
 
 ### 修复
 
@@ -4151,15 +4226,38 @@ agent: station/command('station.state', {station_id: 'plugin.tree.ui.default.bro
 | turn=4 | 1,010,741 | **full** | 170,311 | 169,216 |
 | turn=5 | 1,011,326 | 增量 | 361,247 | 358,656 |
 
-**结论（与本文 #75 开头"小档=增量"的直觉相反，以实测为准）**：在这个端点上
-**`链=full` 跳 ≈ 16.9 万，`链=增量` 跳 ≈ 35.9 万**，即"发全量"的那一跳 prompt **更小**。
-说明该端点（`opencode.ai/zen/go/v1`）对"全量 + 无 `previous_response_id`"只计本次 input，
-而对增量请求会把服务端已存上下文一并计入 `usage.input_tokens`（`cached_tokens` 同步跟着涨）。
-⇒ **计费/统计口径上的"输入长度"不等于"本次发出去多少字节"，两份数都不是 bug**；
-真正的问题是过去无法把这层区别说出来。★ 该口径来自单端点实测，换端点须重测，勿平移。
+**结论（上一版判断错误，此处更正）**：上一版把这张表解释成"计费口径不同"——
+说该端点对增量请求会把服务端已存上下文一并计入 `usage.input_tokens`。**这是错的**：
+那张表里 `链=增量` 的跳根本没有成功（日志显示它每次都 400 并被回退 chat），
+`cached` 为空/偏低正说明它换了一条路。正确解释见上方「证据 5」：**两跳走的协议不同**，
+chat 会带明文 `reasoning_content`、responses 不带 ⇒ 同样的本地上下文，chat 多出近一倍输入。
+
+### 2026-12-13 修复（针对真根因）
+
+1. **判定补齐**（`looksLikeUnsupportedResponseChain`，已抽到新文件 `llm_chain_support.dart`）：
+   除参数级 `unsupported`/`unknown`/`not support`，再认**路由级**措辞
+   `native responses target` / `portable routing` / `native responses`。
+2. **让失败真的能到达判定**（这条是关键，光改判定没用）：`FallbackLlmTransport`
+   遇到**链类错误**（`looksLikeUnsupportedResponseChain` 或 `looksLikePreviousResponseNotFound`）
+   时**不再回退 chat**，而是原样交给 `LlmSession` —— 否则回退会把错误吃掉，
+   `chain.disable()` 永远没机会执行。判定函数因此独立成文件，避免两个消费方循环依赖。
+3. **日志可见**：请求行补 `响应链=已停用`（停用后一眼能看见）；回退行补
+   `session=` / `model=`（否则分不清哪个会话哪一跳走了 chat）。
+4. **门禁**：
+   - `llm_chain_support_test.dart`（11 条）：现场原文必须命中；没点名
+     `previous_response_id` 的普通 400/503 一律不算；"不支持"必须同时算"失效"
+     （否则会话根本进不到 `disable()` 分支）。
+   - `llm_fallback_transport_test.dart`（+3 条）：路由级拒绝 ⇒ 不回退、原样透传；
+     `not found` ⇒ 同样透传；**普通 503 仍照旧回退**（新规则不能把普通故障也扣下来）。
+   - `llm_session_test.dart`（+1 条端到端）：喂端点原文 ⇒ `chain.available == false`、
+     同轮退回全量重试一次、日志含"已停用增量上下文"、用户看不到 `AgentError`。
 
 ### 遗留
 
-- 交替本身**未消除**（也不该消除：增量链是 `if_response_chain` 的既定行为）。若用户希望读数
-  稳定，只能关掉 `if_response_chain`（纯全量单线）或调低压缩阈值，属取舍而非修复。
-- 上表的"端点如何计增量请求的 input"仅由 usage 推断，未读端点文档/计费说明核实。
+- 本次修复后**增量对这个模型永久停用**（这才是正确行为），输入回到单线增长；
+  若换成**原生 Responses 模型**（`gpt-6-luna` / `grok-4.x` / `muse-spark-*`），
+  `if_response_chain` 才能真正生效。
+- 该端点是否**部分模型**支持原生 Responses，只核对了模型目录的 `api`/`recommended_api` 字段，
+  未逐个实测。
+- 「chat 回退导致上下文翻倍」这条仍值得单独优化：模型 `thinking` 开着时，
+  chat 路径会把整份历史思考重发（known-issues #1 的老代价），与本次的链问题相互独立。
