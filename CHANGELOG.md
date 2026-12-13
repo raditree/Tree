@@ -15,6 +15,42 @@
 > 下面的 `### Added` / `Changed` / `Fixed` / `Docs` 是**首个版本（从零重写）的总览**：
 > 断言上百条无法逐条列举，保留总览形态，不再往里加条目。
 
+## [1.0.24+1] — 2026-12-13
+
+> 本版 = 桌面 `v1.0.24+1` / UI `1.0.39+1`（P1：右键菜单换代）。核心与其它插件无行为变化。
+> 溯源见 [docs/tmarkdown-and-file-explorer-recon.md](docs/tmarkdown-and-file-explorer-recon.md)
+> 主索引与 [分册 D](docs/tmarkdown/D-context-menu.md) / [分册 C](docs/tmarkdown/C-file-explorer.md)。
+
+### 断言变化（新增 / 修改的 README 不变量）
+
+- **全站右键菜单走唯一入口，行高 28 / 进场 90ms / 无非必要投影**
+  （**新增** `plugins/tree.ui.default/lib/README.md` 不变量 16⑩ 的实施细则 +
+  `plugins/tree.ui.default/lib/ui/widgets/context_menu.dart`）：
+  ① `showContextMenu`（右键，弹在鼠标位置）/ `TreeMenuButton`（左键下拉，保留锚点定位与键盘导航）/
+  `buildTreeSelectionToolbar`（文本选区右键）**三个入口**收口原先散在 13 处的
+  `showMenu` / `PopupMenuButton`；② 定值集中在 `context_menu.dart` 的 8 个常量
+  （行高 28 / 字号 13 / 图标 14 / 左右内边距 10 / 竖向 4 / 进场 90ms `easeOut` /
+  elevation 4 + 1px 描边），改一处全站生效 —— 取代 Material 2 默认的
+  48px 行高、300ms 逐项错峰淡入、左右各 16 内边距（用户 2026-12-07：「又大又丑，
+  出来的时候还很怪（平滑出现，太慢了）」）；③ **门禁**：`test/context_menu_usage_test.dart`
+  扫源码禁止裸 `showMenu` / `PopupMenuButton`，豁免必须写 `// context-menu-ok: <理由>`
+  （并有一条"扫描器自检"用例，防正则假绿）。
+- **tab 右键菜单 = 四组十条，复制口径按 VS Code 拆成两条**
+  （**修改** `plugins/tree.ui.default/lib/README.md` 不变量 16⑩，
+  `file_editor_test` / `file_tree_explorer_test` 钉住）：
+  ① 编辑（保存 —— **只在有未保存改动时出现**、切到源码/预览）② 内容（复制内容、
+  **复制路径 = 绝对路径**、**复制相对路径 = 工作区相对路径**）③ 磁盘
+  （**在文件资源管理器中显示** = 打开所在文件夹并选中该文件、重新加载）④ 其它（下载、关闭）。
+  原先那颗含糊的「复制路径」实际复制的是**相对路径**（提示语自己都写着"已复制相对路径"）
+  —— 本次拆成两条，文案与行为对齐 VS Code，旧行为**已被推翻**。
+  树右键菜单同步：`复制路径` / `复制相对路径` 两条 + `在文件资源管理器中显示`（原「在文件夹中显示」）。
+- **算不出本机绝对路径时置灰 + 说明原因，不整条隐藏**
+  （**新增**同上不变量）：三段判定（移动端 / SSH 远端 / 未配工作目录）收进
+  `ui/services/workspace_reveal.dart`（`WorkspacePathService`），树与 tab 共用一份；
+  开菜单**不发任何请求**（`unavailableReasonSync` 只读已缓存配置）——
+  配置没拉过时保守置灰，点下去走异步路径补齐，即"置灰可能保守，绝不会假装成功"。
+  与"隐藏"的分界写清：整条消失会被读成"这功能对某些文件不生效"。
+
 ## [1.0.23+1] — 2026-12-06
 
 > 本版 = REL-1.0.23（桌面 `v1.0.23+1` / 插件 `v1.0.9` / UI `1.0.38+1` 同批）。除下列断言外，
