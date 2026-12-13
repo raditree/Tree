@@ -15,6 +15,23 @@
 > 下面的 `### Added` / `Changed` / `Fixed` / `Docs` 是**首个版本（从零重写）的总览**：
 > 断言上百条无法逐条列举，保留总览形态，不再往里加条目。
 
+## [1.0.32+1] — 2026-12-13
+
+> 本版 = 桌面 `v1.0.32+1` / UI `1.0.47+1`。只改 UI 插件。
+> 用户：「打开那一刻」卡。根因是**为拿 size 先读了整份文件**。
+
+### 断言变化（修改的 README 不变量）
+
+- **打开大文件不许先读整份**（**修改** `plugins/tree.ui.default/lib/README.md`
+  不变量 43，`test/file_viewer_chunked_test.dart` / `test/file_editor_test.dart` 钉住）：
+  判断"要不要分段"只需要 size，而早先实现为了拿 size 先发一次**整份读**——115 KB 的
+  文件在"打开那一刻"被完整拉回、解码、塞进对象，然后又被丢掉去走分段。现在两条路：
+  ① **从文件树打开**：用树列举时已有的 `FileNode.size`（新增 `FileTree.onFileSizeKnown`
+  → `FilePanel._knownSizes` → `FileViewer.knownSize`），打开只发**一次 100 行分段请求**；
+  ② **不经过树的路径**（中栏点路径走 `FileOpenRequest`）：发一次 **4 KB 探测**
+  （`max_bytes: 4096`）拿 size——小请求代替大请求。探测回的 `truncated` 参与判定：
+  大到插件只回一段的文件**不许**进懒加载（编辑保存会截短用户文件），仍走老路只读。
+
 ## [1.0.31+1] — 2026-12-13
 
 > 本版 = 桌面 `v1.0.31+1` / UI `1.0.46+1`。只改 UI 插件。
