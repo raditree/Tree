@@ -46,3 +46,37 @@ sealed class TreeMenuEntry<T> { ... }        // item(label, icon, shortcut, enab
 48×48 最小按钮，SDK `text_selection.dart:1588`）。统一后需要**一个共享的 `TreeSelectionToolbar`**，
 所有可选中文本的位置都接它 —— 同样是一个插座，不是每处各写一个 builder。
 
+### 2. 实施记录（P1 已落地，2026-12-12）
+
+**已交付**（插件仓 `2088432` + `9da79bf` + 后续 W-5 收口）：
+
+| 件 | 位置 | 说明 |
+| --- | --- | --- |
+| `showContextMenu` | `ui/widgets/context_menu.dart` | 右键（弹在鼠标位置）的唯一入口 |
+| `TreeMenuEntry` | 同上 | 菜单项描述：图标 / 快捷键提示 / 禁用 / 危险色 / subtitle / **selected** / **trailing** |
+| `TreeMenuButton` | 同上 | 左键下拉（保留锚点定位与键盘导航）的唯一入口 |
+| `buildTreeSelectionToolbar` | 同上 | 文本选区右键的统一工具栏（中文文案） |
+| 13 处改造 | 见分册 A §4 | 全部收口，含产线 3 处 |
+| 护栏用例 | `test/context_menu_usage_test.dart` | 扫源码禁止裸 `showMenu` / `PopupMenuButton` |
+
+**两个值得记下的实现细节**（都不是猜的，是踩出来的）：
+
+1. **`TreeMenuEntry` 必须支持 `selected` 与 `trailing`**。第一版只做了 label/icon/shortcut，
+   结果把临时员工切换器的"正在看谁（对勾 + 主色）"和"工作中（小圆点 + 灰字）"丢了 ——
+   那两件事是既有行为（用户 2026-10-03 定的），不能为了统一而删。现在：
+   `selected` 把图标换成对勾并走主色，`trailing` 承载行尾徽标。
+   顺带把那 60 行自定义 `_item` 删掉（功能等价，但样式归一处）。
+2. **护栏用例第一版是假绿的**。最初用 `text.contains('showMenu(')` 匹配，一条都没抓到 ——
+   真实代码几乎都带泛型实参（`showMenu<String>(`、`PopupMenuButton<String>(`），
+   字面量里没有 `(` 紧跟其后的形态。现在用正则 `(?<![A-Za-z])showMenu(?:<…>)?\s*\(`，
+   并**加了一条"扫描器自检"用例**（拿真实形态喂给正则，认不出就红）。
+   教训写进用例注释：**扫描类门禁自己也要被扫一次**。
+
+**为什么开菜单前不能 await**（改法比原计划更好）：树菜单一开始写 `await unavailableReason(...)`
+判断"能不能在资源管理器里显示"，结果开菜单要多等一次 `GET /api/agents/{id}` ——
+树测试直接暴露（菜单弹出前卡住）。这正是本批要治的毛病，所以改成同步版
+`unavailableReasonSync()`：只读已缓存的执行器配置，**开菜单零请求**。
+代价是配置还没拉过时保守置灰，但点下去会走异步路径补齐配置 ——"置灰可能保守，绝不会假装成功"。
+为此 `LocalExecutorService` 新增 `isTeamConfigured()`，把"没拉过"与"拉过且没配"分开（否则会给出错的原因）。
+
+
