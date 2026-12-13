@@ -150,8 +150,8 @@ agent spec」——没这个工具却给它索引，只会诱导它去调一个�
 
 | 提示词 | 源码（唯一真源） | 运行期落点 |
 | --- | --- | --- |
-| 默认系统提示词（`defaultSystemPromptSeed`） | settings/prompt_store.dart | 播种/重置时写入 `<工作空间>/.self/system_prompt.md`，再作为**全局基础段**注入（`systemPromptFileProvider`，2026-11-29 接线）；当轮生效的个人提示词仍以 `agent.system_prompt` 为准（UI「agent 配置 → 系统提示词」）。**基础段不承载 Spec 口径**（用户 2026-11-29：90% 场景不挂规范），出厂旧模板（含 `## Spec 维护` / `spec select`）在首次预热时自动换成新模板并备份 `.bak.<n>` |
-| 系统提示词拼装顺序（`systemPromptWithWorkspace`） | agent/workspace_prompt.dart | 身份段 + 系统架构段 + **UI 渲染能力段** + **全局基础段**（`.self/system_prompt.md`）+ agent 自己的 `system_prompt` + 工作空间软约束 + Spec 索引 + 已选 Spec 全文 + **记忆段**（AGENT-MEM M4：L0/L1/L2 得分注入，只在快照重建时刷新）。各段各有 provider 闸门：基础段未预热不注入、Spec 两段要求工具表里有 `spec`、记忆段未预热不注入 |
+| 默认系统提示词（`defaultSystemPromptSeed`） | settings/prompt_store.dart | **用户数据，落在 `<数据根>/config/system_prompt.md`**（用户 2026-12-12 拍板 P5：不再放 `.tree/<agent>/.self/`，那是 agent 私有状态，卸载 agent 就跟着没了）。所有 agent **共用一份**，经 `systemPromptFileProvider` 注入；每 agent 的追加仍走 `agents/<id>.yaml` 的 `system_prompt`（UI「agent 配置 → 系统提示词」，那个入口不动）。编辑入口：设置页「Agent」分类（`GlobalPromptCard`；REST `GET/POST/DELETE /api/settings/system-prompt`），保存与重置都先备份 `.bak.<n>`。**基础段不承载 Spec 口径**；旧位置的**非出厂**内容在首次预热时迁到新位置（出厂模板不迁——迁了就等于把旧出厂文本冒充成用户内容，从此跟不上代码），旧文件留 `.bak` 不删（`known-issues` #5 的根治） |
+| 系统提示词拼装顺序（`systemPromptWithWorkspace`） | agent/workspace_prompt.dart + agent/prompt_sections.dart | **七段**（用户 2026-12-12 拍板 P5/P6）：① 身份（`roleSectionFor`，代码）→ ② 脚手架介绍（`kSystemArchitectureSection` + `kScaffoldSection`，代码）→ **UI 渲染能力段**（UI 插件申报）→ ③ 安全规则（**用户数据 · 前槽**）→ ④ **环境信息**（`environmentSectionFor`，代码现算：平台 / 模式(本机\|SSH) / 工作空间根 / 数据根）→ ⑤ 指南 / ⑥ 回复格式 / ⑦ 术语约定（**用户数据 · 后槽**，agent 自己的 `system_prompt` 也接在这里）→ ⑧ 工作空间软约束 → ⑨ Spec 索引 → ⑩ 已选 Spec 全文 → ⑪ 记忆段。**前槽/后槽由 `<数据根>/config/system_prompt.md` 里的 `<!-- tree:env -->` 标记切分**（`settings/global_prompt_file.dart`），环境段插在两槽之间；用户删掉标记时整份当前槽、环境段退到最前（可读降级，不报错）。**确定性硬要求**：不含时间戳、键序固定，同输入必须逐字同字节（`known-issues` #8：一变就断前缀缓存） |
 | **UI 渲染能力清单**（跨插件契约：UI 申报 → agent 读） | UI 侧 `plugins/tree.ui.default/lib/ui/text/render_syntax.dart`；agent 侧 `plugins/tree.agent/lib/src/agent/ui_syntax_prompt.dart` | UI 启动时把"界面认哪些 Markdown / LaTeX 写法"原子写到 `<数据根>/config/ui_render_syntax.json`（**内容没变就不写**）；agent 在 `promptStatePrewarm` 里读它拼成 `## UI 渲染支持的语法` 段。**agent 侧不维护任何语法清单**——渲染器在 UI 里，抄一份必然漂。UI 侧用 `switch` 穷举 `MdBlock`/`MdInline`/`LatexNode` 保证 AST 新增类型必须登记（否则编译不过）；两侧字段名/版本号由 `test/ui_syntax_prompt_test.dart` 直接比对 UI 源码钉住。文件缺失 / 版本不认识 ⇒ 一句"未声明"兜底（不猜语法名） |
 | 内置 Spec 模板（`kBuiltinSpecs` / `kBuiltinSpecTexts`：general-task / hard-task / team-meeting / plugin-creator + 四条共享的「第 0 步」） | spec/builtin_specs.dart | `.tree/<agent_id>/.self/spec/<id>.md`——**核心管理的快照**：模板内容变了就刷新（旧副本备份成 `<id>.md.bak.<n>`），副本 `version` 高于模板则保留不动 |
 | 插件开发指南（模型读的协议口径） | [plugin-development.md](plugin-development.md) | 选中 `plugin-creator` 规范时播种到 `.self/docs/plugin-development.md`（spec/builtin_spec_assets.dart + [plugin/plugin_guide.dart](../packages/tree_core/lib/src/plugin/plugin_guide.dart)） |
@@ -163,8 +163,10 @@ agent spec」——没这个工具却给它索引，只会诱导它去调一个�
 
 两条配套规则：
 
-- **改法**：改 `defaultSystemPromptSeed` 只影响**新工作空间**（已有工作空间的 `.self/system_prompt.md` 是用户文件，
-  不覆盖——要让线上生效得用右侧「重置」，见 [known-issues.md](known-issues.md) #5）；改 Spec 模板要**同时 bump `version:`
+- **改法**：改 `defaultSystemPromptSeed` 只改**出厂默认**——用户改过的那份在 `<数据根>/config/system_prompt.md`，
+  不覆盖（要让线上生效得在设置页「Agent → 重置为出厂」，旧内容会自动备份成 `.bak.<n>`）；
+  2026-12-12 之前落在各工作空间 `.self/system_prompt.md` 的**非出厂**内容会在首次预热时迁过来
+  （出厂模板不迁，见 [known-issues.md](known-issues.md) #5）；改 Spec 模板要**同时 bump `version:`
   并把原因写进 `changelog:`**（刷新按内容比对，同版本内容不同也会刷新并备份；版本号是"副本比模板新就保留"与审计的依据）。
 - **工具使用策略写在哪三处**：模型"知道何时 / 如何用某个工具"靠三处文字——工具描述（每轮随工具表下发）、
   系统提示词种子（动手之前的策略章，如「临时员工（subagent）使用策略」）、内置 Spec（按规范分工时的口径）。

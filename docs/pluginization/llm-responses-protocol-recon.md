@@ -176,3 +176,69 @@ MCP `tools/call` 的 `content` 是类型数组。完整链路：
 
 限制：端点必须持久化 Responses（OpenAI 默认 `store=true`）；不持久化的端点会
 每轮返回 `previous_response_not_found`，第一次失败后即按上表退回全量/停用。
+
+## 10. 内置工具（`web_search` 等）与「API 调用次数」三口径（2026-12-13 落地）
+
+用户 2026-12-12 拍板：**B2 可声明**（模型配置能勾内置工具，chat 回退显式降级）；
+API 调用次数**三口径分开展示**。B3（`mcp_approval_request` 审批流 / `computer` 动作回放）明确不做。
+
+### 10.1 三个口径（**别混用，它们不成比例**）
+
+| 口径 | 定义 | 账本落点 | 与账单的关系 |
+| --- | --- | --- | --- |
+| ① HTTP 请求次数 | 每发一次 `/responses` 或 `/chat/completions` 算 1 次 | `usage.jsonl` **一行**（`source=turn`）；右栏「调用 N 次」= 行数 | 这是"请求数"，**不是**计费单位 |
+| ② 内置工具调用次数 | 服务端在一次请求内跑的内置工具次数 | 同行加法键 `builtin_tool_calls`（0 次**不写键**） | 账单上的工具费按次叠加 |
+| ③ 计费 token | 输入（含缓存折扣）/ 输出 | `prompt_tokens` / `cached_tokens` / `completion_tokens` | 未变 |
+
+三者的关系（代码里各自独立，没有任何一处把 ② 折算进 ①）：
+
+- **内置工具不额外算 HTTP 请求**：一次 `/responses` 里模型可以连用多个内置工具，
+  请求数仍是 1。内置工具 item **不产生** `LlmToolCallDelta` ⇒ 不进工具批 ⇒ 不 `continue` 回循环。
+- **我们的函数工具反之**：每一批都要再发一次请求 ⇒ ① 增、② 不增。
+- 所以右栏出现「调用 3 次 / 内置工具 5 次」（②>①）是**合法**的，那正是账单的形状。
+
+`previous_response_id` **不免**历史 input token 计费（官方原文：*"Even when using
+previous_response_id, all previous input tokens for responses in the chain are billed as
+input tokens"*）——它省的是上行字节与缓存命中率，不是 ③。
+
+### 10.2 可声明（B2）
+
+- 模型池加法键 `builtin_tools: [...]` / `builtin_tool_choice`；老配置没有这两个键 ⇒ 一个都不声明（零变化）。
+- 白名单 `kBuiltinToolTypes`（`llm_types.dart`）：`web_search` / `file_search` /
+  `code_interpreter` / `image_generation` / `mcp`。`computer` 列进 `kBuiltinToolTypesNotSupported`
+  并给可读错误；未知值同样给可读错误（**不静默透传**，否则端点 400 没人解释）。
+- `responses_codec.requestBody` 拼 `tools` + `tool_choice`；`tool_choice` 只在有声明时发
+  （一个都没声明时发它是无效参数）。
+- **接线点**：`llm_agent_engine.dart` 构造 `LlmSession` 时传三件——
+  `builtinTools`（仅 responses 协议下给真值）/ `builtinToolChoice` /
+  `builtinToolsUnsupportedNote`（协议不是 responses 而用户勾了时给说明）。
+  少了这一段，`config` 上的勾选到不了请求里 ⇒ "勾了没生效还没人解释"。
+
+### 10.3 chat 回退的显式降级（不是 400）
+
+模型勾了内置工具但协议是 chat 时：请求体**一个内置工具都不带**，同时给用户一条
+`llm_hidden` 提示（看得到、不回灌历史），整轮**只发一次**（工具循环里不刷屏）：
+
+> 本模型走 chat/completions 协议，内置工具（web_search）不可用：它们由 Responses 端点在服务端执行，
+> chat 协议没有对应形态，已按「不声明」继续本次请求（不影响对话）。要用它们请把该模型的协议改成 responses。
+
+### 10.4 解码：内置工具 item 与引用
+
+- 识别 `web_search_call` / `file_search_call` / `code_interpreter_call` /
+  `image_generation_call` / `mcp_call` → `LlmBuiltinToolEvent`；
+  `mcp_approval_request` → `LlmBuiltinToolApprovalRequired`（**只识别并如实降级成一条可读事件**，不做审批 UI）。
+- `message.content[].annotations` 的 `url_citation` → `LlmUrlCitation`（数据不丢；当前渲染成
+  一条可读提示「标题 + URL」，**不是**正文角标——要变成可点引用得改消息渲染层）。
+- `usage.tool_usage` 解析，兼容三族字段名：OpenAI `tool_usage.web_search.num_requests`、
+  xAI `server_side_tool_usage_details`、DeepSeek `server_tool_use`。
+
+**零变化路径（端点没回这些 item / 字段时逐字不变）**由四条独立护栏保证：
+请求体（空表不进 `tools`）、解码（无 item 不发事件）、usage（同形状）、账本（0 次不写键）。
+
+### 10.5 已知未做（如实记录，别当成"应该已经好了"）
+
+1. **工具卡片**：内置工具目前是一条 `AgentNotice`（`llm_hidden`）而不是可折叠工具行；
+   要变成真正工具卡片需在 `conversation_service.dart` 加 `AgentBuiltinTool` 分支。
+2. **引用角标**：`url_citation` 落在会话库里，但渲染只是提示文本，不是正文可点角标。
+3. **两份白名单**：`kBuiltinToolTypes`（agent）与 `kBuiltinToolChoices`（UI）是两份表，
+   跨仓无编译期约束，靠两侧各自测试钉住；加工具时**两处一起改**。

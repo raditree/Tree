@@ -183,6 +183,16 @@ abstract final class ApiPaths {
   /// 会话自动命名设置（GET 读 / POST 写）：tree.agent 承接。
   static const String autoTitleSettings = '/api/settings/auto-title';
 
+  /// 全局系统提示词（GET 读 / POST 保存 / DELETE 重置回出厂）：tree.agent 承接。
+  ///
+  /// 用户 2026-12-12 拍板（P5/P6）：内置系统提示词是**用户数据**，落在
+  /// `<数据根>/config/system_prompt.md`，所有 agent 共用；每 agent 的追加仍走
+  /// `agents/<id>.yaml` 的 `system_prompt`（现状不动）。
+  ///
+  /// 归在 `/api/settings/` 下：它和自动命名一样是**全局**设置，不是某个 agent 的
+  /// 属性——放 `/api/agents/{agentId}/…` 会误导成"每个 agent 各存一份"。
+  static const String settingsSystemPrompt = '/api/settings/system-prompt';
+
   /// 心跳判活参数（M9 规约 1.1）：I = 心跳间隔（秒）、N = 连续丢失阈值（次）。
   ///
   /// 两者是**一个整体**（判活窗口 = I×N），所以两个端点同形状、都接受两个字段；
@@ -578,6 +588,9 @@ abstract final class ApiPaths {
     // 设置（2）：会话自动命名
     'GET $autoTitleSettings',
     'POST $autoTitleSettings',
+    'GET $settingsSystemPrompt',
+    'POST $settingsSystemPrompt',
+    'DELETE $settingsSystemPrompt',
     // 维护（3）
     'POST $agentReset',
     'POST $agentCompact',
@@ -729,6 +742,7 @@ abstract final class ApiPaths {
     conversationUnits,
     conversationRun,
     autoTitleSettings,
+    settingsSystemPrompt,
     agentMessageDetail,
     agentSessions,
     agentSession,
