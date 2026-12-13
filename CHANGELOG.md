@@ -15,6 +15,44 @@
 > 下面的 `### Added` / `Changed` / `Fixed` / `Docs` 是**首个版本（从零重写）的总览**：
 > 断言上百条无法逐条列举，保留总览形态，不再往里加条目。
 
+## [1.0.27+1] — 2026-12-13
+
+> 本版 = 桌面 `v1.0.27+1` / UI `1.0.42+1` / files 插件（无独立版本号变化，按 pubspec 0.1.0 打）。
+> **跨仓**：`plugins/files`（content 端点加分段读）+ `plugins/tree.ui.default`。
+> 溯源见 [主索引](docs/tmarkdown-and-file-explorer-recon.md) 与
+> [分册 F](docs/tmarkdown/F-phasing.md) 的 P4 段 / [分册 C](docs/tmarkdown/C-file-explorer.md) §3。
+
+### 断言变化（新增 / 修改的 README 不变量）
+
+- **大文件按需加载：只看一段、编辑前必须拉全文并校验**
+  （**新增** `plugins/tree.ui.default/lib/README.md` 不变量 43 +
+  `plugins/tree.ui.default/lib/ui/services/chunked_text_source.dart`）：
+  ① 阈值与分块**只在一处判**（`ChunkedTextSource.shouldChunk` = 512 KiB、
+  首屏/每块 400 行），查看器只认 `TextSource` 接口；小文件走 `WholeTextSource`
+  （P4 之前的老路，零行为变化）；
+  ② 浏览态**只读**：不建控制器（连 `TextField` 都不出现），正文上方一条提示条写
+  「已加载 N / M 行（共 X MB）」+「加载全文并编辑」；滚到离底部还剩一屏就补拉；
+  ③ **编辑闸门**：点「加载全文并编辑」= 一次带失败路径的加载——拉整份并校验
+  `truncated` / `binary`，任一条不满足就**保持只读**并把原因说出来
+  （拿分块内容写回去会把文件截短，这正是老 `truncated` 只读的理由）；
+  ④ **降级契约**：分段读失败（插件没升级 / 端点不认参数 / 网络抖）⇒ 退回整份读。
+- **files 插件的 `content` 端点支持分段读**（**跨仓**，全部可选）：
+  请求 `start_line` / `line_count` / `max_bytes`，响应新增 `total_lines` / `binary` /
+  `start_line`。三条硬口径：**不带参数 = 与今天逐字节一致**（一个字节都不多读、
+  一个字段都不多加）、行模式**流式扫描**不整份读进内存、远端只透传既有
+  `ssh.file.read` 参数**不新增协议**。
+- **文本选区右键工具条不再覆盖全屏**（用户 2026-12-13 报告，**修 bug**）：
+  根因是 `SelectableRegion` 把 `contextMenuBuilder` 的返回值放进**铺满全屏**的
+  Overlay 条目；修法两层——套 `TextSelectionToolbar`（只有它按锚点定位）+ children
+  换成 `TextSelectionToolbarTextButton`（SDK 的 items layout 是横向排布、按子项宽度
+  累加，纵向容器会量出 0 宽）。钉子用例按**几何**断言（工具条必须远小于窗口）。
+
+### 行为变更（不是重构）
+
+- **超过 512 KiB 的文本文件不再一次整份读**：进入分块浏览态，提示条文案从
+  「文件较大，只预览了前一段…」变成「大文件按需加载：已加载 N / M 行」。
+  同为只读 + 说明原因，`test/file_editor_test.dart` 的一条断言随之更新。
+
 ## [1.0.26+1] — 2026-12-13
 
 > 本版 = 桌面 `v1.0.26+1` / UI `1.0.41+1`（P3：二进制与快捷键）。核心与其它插件无行为变化。
