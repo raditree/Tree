@@ -15,6 +15,43 @@
 > 下面的 `### Added` / `Changed` / `Fixed` / `Docs` 是**首个版本（从零重写）的总览**：
 > 断言上百条无法逐条列举，保留总览形态，不再往里加条目。
 
+## [1.0.26+1] — 2026-12-13
+
+> 本版 = 桌面 `v1.0.26+1` / UI `1.0.41+1`（P3：二进制与快捷键）。核心与其它插件无行为变化。
+> 溯源见 [主索引](docs/tmarkdown-and-file-explorer-recon.md) 与
+> [分册 F](docs/tmarkdown/F-phasing.md) 的 P3 段 / [分册 C](docs/tmarkdown/C-file-explorer.md) §4 §5。
+
+### 断言变化（新增 / 修改的 README 不变量）
+
+- **编辑器命令共用一个键位表与一个派发点，菜单与快捷键读同一份可用性**
+  （**新增** `plugins/tree.ui.default/lib/README.md` 不变量 41 +
+  `plugins/tree.ui.default/lib/ui/services/editor_commands.dart`）：
+  ① 键位表 `kEditorShortcuts` 是**唯一真源**（`Ctrl/Cmd + S/F/H/O/W`，各两条；
+  `Ctrl+P` 打印 v1 不做、键位不占）；菜单项写 `EditorCommand.x.hint`，两边不可能漂；
+  ② `FilePanel` 的 `CallbackShortcuts` 是**唯一派发点**，查看器与面板各自 `register`
+  自己能做的命令（查看器 save/find/replace、面板 revealInExplorer/closeTab）——
+  不许在 6 个动作各自的 widget 上各挂一份快捷键；
+  ③ `dispatch` **只给可用的那一份、不广播**：分屏时两个窗格都注册了命令，广播会把
+  两个 tab 一起关掉；`available` 是实时闭包，菜单置灰与键位响应同一个判据。
+- **二进制文件给「二进制文件不支持查看」卡，不再当文本渲染成一屏乱码**
+  （**新增**同上不变量 42，`test/file_editor_commands_test.dart` 钉住）：
+  判定两路——种类层面 `FileKind.isBinaryKind`（图片 / 图片其它 / PDF / Office /
+  压缩包 / 音视频），落到"未知类型"的看内容（前 4 KB 有 NUL）；卡片给三颗动作
+  （下载 / 在资源管理器中显示 / 用默认程序打开），后两颗算不出本机路径时**置灰并把
+  原因写在卡上**；树里仍然**不隐藏**二进制文件（树陈述"这里有什么"）。
+- **`.md`/.`markdown` 之外的查找：`Ctrl+F` 查找条 + `Ctrl+H` 替换**
+  （**新增**同上不变量 41④：查找条是纯受控控件，匹配与替换归查看器）；
+  只读 / 截断 / 分块浏览态下两颗替换键**置灰并写原因**；替换**不自动写盘**
+  （保存仍是用户的事）。
+
+### 行为变更（不是重构）
+
+- **图片（不支持解码的）/ 压缩包 / 音视频 / 其它图片格式不再按文本打开**：
+  P2 时它们走"未知类型"的文本兜底（点开是一屏乱码），P3 起统一给二进制卡
+  ⇒ `FileKind.canEdit` 对这几类翻成 `false`（不变量 40④ 与 `test/file_kind_test.dart` 同步）。
+- **含 NUL 的"未知类型"文件同样给卡**（以前是"只读正文 + 提示条"）：
+  `test/file_editor_test.dart` 的两条断言随之更新。
+
 ## [1.0.25+1] — 2026-12-13
 
 > 本版 = 桌面 `v1.0.25+1` / UI `1.0.40+1`（P2：文件树跟随 + 分类收口）。核心与其它插件无行为变化。

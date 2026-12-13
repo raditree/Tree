@@ -188,6 +188,16 @@ class FileTreeReveal extends ChangeNotifier {
 **接线形态（反补丁）**：不在 6 个动作各自的 widget 上各挂一份 `CallbackShortcuts`。新增
 `lib/ui/services/editor_commands.dart`（与 [terminal_toggle_request.dart](../../../plugins/tree.ui.default/lib/ui/services/terminal_toggle_request.dart) 同范式）：
 
+> **P3 落地记录（2026-12-13）**：已实现并出包验收。与上文设计的三处差异按实测记下：
+> ① 键位表里 **Ctrl 与 Cmd 各一条**（`kEditorShortcuts`，共 10 条映射 / 5 条命令），
+> macOS 靠 `meta:` 走同一张表，不写两套；菜单文案取 `EditorCommand.x.hint`（有测试比对表与文案）；
+> ② `dispatch` **只派给可用的那一份、不广播**——分屏时两个窗格都注册了 `closeTab`，
+> 广播会把两个 tab 一起关掉；
+> ③ 查找条的匹配 / 替换引擎**归查看器**（条子是纯受控控件）：只有它持有共享缓冲的控制器，
+> 条子里再拿一份文本就成两处真源、双开时互相覆盖。
+> 另记三个接线坑（详见 [分册 F](F-phasing.md) 的 P3 落地记录）：控件类型必须恒定
+> （`FindBar(visible:)` 而不是 `if` 增删）、Enter 走 `onSubmitted`、跳转不许抢焦点。
+
 ```
 enum EditorCommand { save, find, replace, revealInExplorer, closeTab }
 

@@ -168,6 +168,28 @@
 风险：**中**——查找替换条是本批**新增 UI 体量最大**的一块（≈380 行），
 且要处理"只读 / 分块浏览态下禁用替换"两个条件。
 
+> **P3 落地记录（2026-12-13，已出包验收）**——估算与实际的偏差：
+>
+> | 项 | 估算 | 实际 | 偏差原因 |
+> | --- | --- | --- | --- |
+> | 实现文件 | 4（2 新 + 2 改） | **4（2 新 + 2 改）** | 一致（`editor_commands.dart` / `find_bar.dart` 新；`file_viewer.dart` / `file_panel.dart` 改） |
+> | 测试文件 | 3（2 新 + 1 改） | **4（** 3 **新 + 1 改）** | 多出 `test/file_editor_commands_test.dart`（真点击/真按键的端到端 10 条）——键位表单测与"按键之后真的发生了什么"是两件事，混在一个文件里失败原因会互相盖住 |
+> | `find_bar.dart` | ≈380 | **≈330** | 用 `TextButton` / `InkWell` 手写而不是搭 `Toolbar`，比估算省；`EscapeFindBarIntent` 在改用 `onSubmitted` 后删掉了 |
+> | `file_viewer.dart` | ≈+60 | **≈+220** | 估算只算了"接命令"，没算**匹配 / 替换引擎**（`_recomputeMatches` / `_gotoMatch` / `_replaceCurrent` / `_replaceAll` / 可用性判据，约 160 行）——按分册 C 的分工它归查看器（条子是纯受控控件） |
+> | `file_panel.dart` | ≈+30 | **≈+45** | 多了两条面板级命令的注册/注销与 `_onPanelCommand` |
+> | **既有测试改动** | ≈+50 | **改了 3 条**（`file_editor_test.dart`） | 含 NUL 的文件从"只读正文 + 提示条"变成「二进制文件不支持查看」卡，3 条断言必须跟着改（**行为变更**，不是回归）；`file_kind_test.dart` 里 `canEdit` 一条同样翻了 |
+>
+> **落地时发现并写进代码注释的三个坑**（P4 起直接照抄结论）：
+> ① **查找条控件类型必须恒定**：`if (open) FindBar() else SizedBox()` 会让列的子节点类型
+> 在开 / 关之间变、Element 无法复用 ⇒ 每次输入 `setState` 都重建 State，焦点与已输入词全丢
+> （现象是 Enter 永远不触发"下一条"）。正确写法是 `FindBar(visible: open)`；
+> ② **Enter 走 `onSubmitted`，不是 `onKeyEvent`**：`TextField` 没有 `onKeyEvent` 参数；
+> 外层另包 `Focus` 要么拿不到 primary（`canRequestFocus:false` 时按键根本不派发给它），
+> 要么把焦点带出输入框。再配 `maxLines:1 + textInputAction` 才收得到；
+> ③ **跳转不许抢焦点**：`_gotoMatch` 只设选区、不 `requestFocus`，否则下一次 Enter 就到正文去了。
+> 测试侧同类教训：`enterText` **不建立平台输入连接**，`receiveAction` 需要在发送前先点一下
+> 输入框；触发一次之后连接会被收掉，所以每次发动作前都要重新点（第一版就是"第一条过、第二条不动"）。
+
 ---
 
 ### P4｜大文件不卡（跨仓）
