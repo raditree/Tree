@@ -120,3 +120,7 @@ packages/*/build/
 .tree
 # 插件仓库（放在路径下方便开发，但不计入本仓库）
 plugins
+# 并行开发用的 worktree 符号链接（`_wt_docs` → 文档 worktree、`_wt_plugins` → 插件 worktree）。
+# 它们是本地目录入口，不代表仓库源码；顺着符号链接递归会把整份仓库再走一遍。
+/_wt_docs
+/_wt_plugins
