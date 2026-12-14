@@ -4313,8 +4313,8 @@ chat 会带明文 `reasoning_content`、responses 不带 ⇒ 同样的本地上�
   不能塞进用户编辑的静态文本，但又必须排在"安全规则"与"指南"之间。
   用户删掉标记 ⇒ 整份当"前槽"、环境段退到最前（可读降级，不报错）。
 - **七段拼装**：见 `docs/architecture.md` §8.1。
-- **迁移**：首次预热扫描旧位置，**只迁非出厂内容**（与 `defaultSystemPromptSeed`
-  逐字比对判定），出厂模板不迁——迁了就等于把旧出厂文本冒充成用户内容，
+- **迁移**：首次预热扫描旧位置，**只迁非出厂内容**（判据见 `#78`：认**历史各版**
+  出厂种子，不只认当前那版），出厂模板不迁——迁了就等于把旧出厂文本冒充成用户内容，
   从此跟不上代码。旧文件留 `.bak.<n>`，**不删**。全局文件已存在时绝不覆盖。
 - **编辑入口**：设置页「Agent」分类（`GlobalPromptCard`），REST
   `GET/POST/DELETE /api/settings/system-prompt`。
@@ -4330,3 +4330,92 @@ chat 会带明文 `reasoning_content`、responses 不带 ⇒ 同样的本地上�
 `agents/<id>.yaml` 的 `system_prompt`（每 agent 追加）保持原样；`.tree/<agent>/.self/`
 仍是个 agent 的私有状态目录（规范、计划笔记、超长工具结果落点），只是**不再放全局提示词**。
 
+
+---
+
+## #77 系统提示词种子章节重复 N 遍：旧版出厂种子被当成「用户内容」逐份追加进全局提示词
+
+**状态**：已修复（2026-12-13；tree.agent 948 通过、analyze 0 issue；数据面已清理并实测拼装）
+
+### 现象
+
+模型看到的 system prompt 里「角色权威与行为准则 / 执行范式 / 安全与边界护栏 /
+需求 → 工具路由 / 临时员工使用策略 / 进度管理纪律 / 工具反馈 Warning」这七段
+**重复了 5 遍**，提示词总长 30 979 字符（正常应约 7 000），其中约 21 000 字符是
+同一段文本摞了 5 次。
+
+### 根因（两处叠加）
+
+1. **判据太窄**（主因）。`SystemPromptStore.migrateLegacyIfNeeded` 判「这份旧文件是不是
+   出厂模板」时，除 `## Spec 维护` + `spec select` 那条老特征外，只做一件事：
+   **与当前 `defaultSystemPromptSeed` 逐字比对**。而种子在 2026-10-25 ~ 12-13 之间改过
+   **6 版**，旧位置文件里躺的是**当年**写下的出厂内容 ⇒ 任何一版旧种子都认不出，
+   全被判成「用户自己写的」。
+2. **追加无去重**。判成用户内容后就 `current + '\n\n' + text` 逐份追加。5 个 agent
+   （1 个本项目 + `E:\programs\RadiPPT` 工作空间里的 4 个）各存着一份**逐字相同**的
+   11-29 版出厂种子（9881 字节 / 4214 字符），于是全局文件里出现了 5 份同样的文本。
+
+**证据链**：`logs/plugins/tree.agent.log:14958`（2026-12-13T20:57:14）一条迁移日志里
+5 个「已迁移」+ 6 个「未迁移（仍是出厂模板）」；5 个被迁文件逐个核对与
+`git show 4b974ca:...prompt_store.dart` 的种子正文**逐字相同（4214 字符，sha256
+`52e2714…`）**；它们在写入路径上只有 `migrateLegacyIfNeeded` 的追加分支能产生。
+
+### 修复
+
+- **判据改成分层**（`prompt_store.dart`）：
+  - `isFactorySeedVersion()`（**严格**）：文本 sha256 落在 `kFactorySeedSha256`
+    白名单（历史 6 版 + 当前），或命中 Spec 旧模板特征。用于「要不要**覆盖**」——
+    覆盖会丢内容，所以不做任何结构推测。
+  - `isFactorySeed()`（**宽松**）：严格判据 + 结构骨架兜底（`kFactorySeedShapes`
+    五个章节全在，且长度 ≤ `kFactorySeedMaxLength`）。用于「要不要**迁进**全局提示词」
+    ——迁移的代价是不可逆污染全局文件，漏迁一份真用户内容只是少迁一次，代价不对等。
+- **迁移加同内容去重**：`current.contains(trimmed)` 就跳过不写盘，并在
+  `PromptMigration.reason` 里写明「内容与已有的全局提示词逐字相同，不重复追加」。
+- **指纹表必须含当前种子**由测试钉住：改了种子忘登记会红，避免下次重演。
+
+### 验证
+
+- `test/prompt_store_test.dart` 新增：旧版种子（真实 11-29 版夹具，4214 字符）不迁、
+  5 份同内容只落一次、旧种子 + 真用户内容只迁后者、指纹表自洽、种子自带标记。
+- 真实数据根实测：七段各 1 次，总长 30 979 → 7 018 字符。
+
+### 清理（数据面）
+
+- `config/system_prompt.md` 备份为 `system_prompt.md.before-dedupe.<时间戳>`
+  （49 408 字节），随后写成单份当前出厂内容（9 980 字节 / 99 行）。
+- 5 个旧位置文件改名归档为 `system_prompt.md.legacy-factory-<日期>`（不删）。
+
+---
+
+## #78 `<!-- tree:env -->` 标记被 `stripHtmlComments` 一并剥掉：前后槽切分从未生效
+
+**状态**：已修复（2026-12-13；回归测试钉住）
+
+### 现象
+
+文档（`architecture.md` §8.1）说系统提示词分「前槽 / 环境段 / 后槽」三段，前槽后槽
+由 `<数据根>/config/system_prompt.md` 里的 `<!-- tree:env -->` 切分。实际**永远切不开**：
+环境段被排到用户填写内容**之后**（现实中表现为那一大坨 5 份重复内容整体当"前槽"，
+环境段被挤到最末）。
+
+### 根因
+
+`PromptStore.cached()` 交给拼装层的是 `stripHtmlComments(text).trim()`，而
+`stripHtmlComments` 的正则 `<!--[\s\S]*?-->` **把 env 标记也当普通 HTML 注释剥掉了**。
+于是 `systemPromptWithWorkspace` 拿到的文本里根本没有标记，`splitGlobalPrompt`
+一律走 `split: false` 的降级分支。另外出厂种子本身也**不带**这个标记，所以即便注释
+没被剥，首次播种出来的文件也无从切分。
+
+### 修复
+
+- `stripHtmlComments` 先把 `kEnvMarker` 换成哨兵再剥注释、剥完换回；
+  标记由 `splitGlobalPrompt` 在切分时去掉，**模型仍然看不到它**
+  （`workspace_prompt_test` 里「标记本身不许漏给模型看」那条继续成立）。
+- `defaultSystemPromptSeed` 在「安全与边界护栏」之后、「需求 → 工具路由」之前
+  插入 `<!-- tree:env -->`，与 §8.1 的段序（③安全规则属前槽、⑤⑥⑦指南等属后槽）对齐。
+
+### 验证
+
+- `prompt_store_test.dart`：`stripHtmlComments` 保标记、种子自带标记、种子切分后
+  前槽含「安全与边界护栏」且不含「需求 → 工具路由」。
+- 真实数据根实测：段序 `安全护栏(3507) < 环境信息(3885) < 工具路由(4040)`。

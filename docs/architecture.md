@@ -166,7 +166,15 @@ agent spec」——没这个工具却给它索引，只会诱导它去调一个�
 - **改法**：改 `defaultSystemPromptSeed` 只改**出厂默认**——用户改过的那份在 `<数据根>/config/system_prompt.md`，
   不覆盖（要让线上生效得在设置页「Agent → 重置为出厂」，旧内容会自动备份成 `.bak.<n>`）；
   2026-12-12 之前落在各工作空间 `.self/system_prompt.md` 的**非出厂**内容会在首次预热时迁过来
-  （出厂模板不迁，见 [known-issues.md](known-issues.md) #5）；改 Spec 模板要**同时 bump `version:`
+  （出厂模板不迁，见 [known-issues.md](known-issues.md) #5）；
+  **「是不是出厂」的判据认历史各版种子，不认「与当前种子逐字相等」**：与当前种子逐字比对会在
+  种子每改一次后把旧版出厂内容全判成用户内容、逐份追加进全局提示词（[known-issues.md](known-issues.md) #77）。
+  判据分两层——`isFactorySeedVersion()`（严格：sha256 白名单 `kFactorySeedSha256` + Spec 旧模板）
+  用于「要不要覆盖」，`isFactorySeed()`（宽松：另加章节骨架 + 长度兜底）用于「要不要迁进」。
+  **改种子必须把新指纹加进 `kFactorySeedSha256`**，由 `prompt_store_test.dart` 钉住，漏加会红。
+  **种子必须自带 `<!-- tree:env -->`**，且 `stripHtmlComments` 不许把标记剥掉——否则前后槽
+  永远切不开、环境段被排到用户内容之后（[known-issues.md](known-issues.md) #78）；
+  改 Spec 模板要**同时 bump `version:`
   并把原因写进 `changelog:`**（刷新按内容比对，同版本内容不同也会刷新并备份；版本号是"副本比模板新就保留"与审计的依据）。
 - **工具使用策略写在哪三处**：模型"知道何时 / 如何用某个工具"靠三处文字——工具描述（每轮随工具表下发）、
   系统提示词种子（动手之前的策略章，如「临时员工（subagent）使用策略」）、内置 Spec（按规范分工时的口径）。
