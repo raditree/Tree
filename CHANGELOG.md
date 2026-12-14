@@ -15,6 +15,30 @@
 > 下面的 `### Added` / `Changed` / `Fixed` / `Docs` 是**首个版本（从零重写）的总览**：
 > 断言上百条无法逐条列举，保留总览形态，不再往里加条目。
 
+## [未发版] — UI `1.0.58+1`
+
+> 只改 UI 插件（桌面仓版本号不动）。TMarkDown P6a：块渲染拆表收尾（W-9）+ 块级懒渲染
+> （W-10）+ 折叠块（T4-1 / T4-2）。
+
+### 断言变化（新增的 README 不变量）
+
+- **块渲染只有一个入口、一张表；折叠默认收起；懒渲染只在"每块都量得准"时开**
+  （**新增** `plugins/tree.ui.default/lib/README.md` 不变量 46，
+  `test/markdown_fold_test.dart` / `test/markdown_lazy_test.dart` /
+  `test/markdown_registry_test.dart` / `test/render_syntax_test.dart` 钉住）：
+  十个子条款——① 加一种块 = 加文件 + 注册一行，`build` 与 `measure` 写在同一个 renderer 里
+  （改之前 `render.dart` 与 `metrics.dart` 各一份同构 `switch`，靠"人记得同步"维持）；
+  ② 围栏分派（HTML / 流程图）优先级**高于**按类型查表，写反会让 mermaid 被当普通代码块；
+  ③ 兜底永不空白（查不到 renderer 就画纯文本）；④ `<|TreeFoldStart|> 标题 … <|/TreeFoldEnd|>`
+  折叠语法，标题取同行文本、大小写敏感、可嵌套、**默认收起**（用户 2026-12-14 拍板，
+  **推翻分册 E 的 D12「默认展开」**）；⑤ **不吞内容**（尾标记同行残留保留、未配对时标记原样
+  显示 + 一行灰字）；⑥ 展开态与标尺共用 `RowExpandStore`（提到叶子文件 `expand_store.dart`
+  解环），键不带正文、高度缓存键必须带展开态；⑦ 标尺与渲染同源且**头行高度是定值**
+  （渲染用 `SizedBox` 服从标尺，反推 `Text` 实高会差 1~2.5px）；⑧ 懒渲染是选一个实现
+  （`MdLayoutMode` 三档），`auto` 三条全满足才窗口化，**宁可不懒、不许跳**；
+  ⑨ 视口尺寸是布局产物，首帧拿不到 ⇒ 必须补一帧 post-frame 判（漏了就永远停在铺全部）；
+  ⑩ 不动消息流的账（`MessageFeed` / 补页 / 锚点 / 行高账一字未改）。
+
 ## [未发版] — UI `1.0.57+1`
 
 > 只改 UI 插件（桌面仓版本号不动）。设置页新增**「个性化」分类**，首批五个开关
